@@ -42,6 +42,14 @@ export interface RequestAdInput {
   deviceType?: DeviceType;
 }
 
+function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === url.length ? url : url.slice(0, end);
+}
+
 /**
  * Thin HTTP client for the two SDK endpoints. No credentials, no cookies —
  * the SDK routes are public and CORS-open by design (internal/ads handler).
@@ -57,7 +65,7 @@ export class ApiClient {
   private readonly delay: DelayFn;
 
   constructor(config: ClientConfig, fetchFn: FetchFn = defaultFetch, delay: DelayFn = defaultDelay) {
-    this.baseUrl = config.baseUrl.replace(/\/+$/, '');
+    this.baseUrl = stripTrailingSlashes(config.baseUrl);
     this.appId = config.appId;
     this.mode = config.mode;
     this.includeClientTime = config.includeClientTime === true;
