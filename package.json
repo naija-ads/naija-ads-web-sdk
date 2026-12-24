@@ -19,10 +19,16 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.global.js"
+    },
+    "./core": {
+      "types": "./dist/core.d.ts",
+      "import": "./dist/core.js"
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "docs",
+    "COMMUNITY_SDKS.md"
   ],
   "scripts": {
     "build": "tsup",
@@ -33,9 +39,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.5",
-    "dotenv": "^8.2.0",
     "jsdom": "^26.1.0",
-    "node-fetch": "^3.3.2",
     "tsup": "^9.0.0",
     "typescript": "^5.9.2",
     "vitest": "^5.1.1"

@@ -3,6 +3,7 @@ import type { AdDeps } from './base';
 import { BaseAd } from './base';
 import { NaijaAdsError } from './errors';
 import { createSurface, el, measureWidthDp, parseSize, waitForPaint } from './render';
+import type { AdTheme } from './theme';
 import type { AdResponse, BannerLayout, DeviceType } from './types';
 
 export interface BannerOptions {
@@ -18,6 +19,8 @@ export interface BannerOptions {
   refreshIntervalMs?: number;
   /** Re-request after material container-width changes. Default true. */
   autoResize?: boolean;
+  /** Design-token theme for the banner frame (ADR 0027 Tier 1). */
+  theme?: AdTheme;
 }
 
 export interface BannerDeps extends AdDeps {
@@ -51,6 +54,7 @@ export class BannerAd extends BaseAd {
   private readonly reload: (slot: HTMLElement | null) => Promise<AdResponse>;
   private readonly refreshMs: number;
   private readonly autoResize: boolean;
+  private readonly theme?: AdTheme;
   private timer: ReturnType<typeof setInterval> | null = null;
   private resizeTimer: ReturnType<typeof setTimeout> | null = null;
   private intersection: IntersectionObserver | null = null;
@@ -70,6 +74,7 @@ export class BannerAd extends BaseAd {
     const refresh = options.refreshIntervalMs ?? 0;
     this.refreshMs = refresh;
     this.autoResize = options.autoResize !== false && options.widthDp === undefined;
+    this.theme = options.theme;
   }
 
   /** Renders one server response into `slot`, then attests paint. */
@@ -84,7 +89,7 @@ export class BannerAd extends BaseAd {
     this.measuredWidth = measureWidthDp(slot);
     this.host?.remove();
 
-    const surface = createSurface('inline', 'banner');
+    const surface = createSurface('inline', 'banner', this.theme);
     this.host = surface.host;
     try {
       const { node, paintTarget } = this.buildNode();

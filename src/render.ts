@@ -5,19 +5,22 @@
  * the host slot sits in its page.
  */
 import { NaijaAdsError } from './errors';
+import { resolveTheme, themeCssBlock } from './theme';
+import type { AdTheme } from './theme';
 import type { BannerLayout, DeviceType } from './types';
 
 const CSS = `
-:host{all:initial;box-sizing:border-box;color-scheme:light;font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+:host{all:initial;box-sizing:border-box;color-scheme:light;--naija-surface:#fff;--naija-text:#111827;--naija-muted:#4b5563;--naija-accent:#0a7d33;--naija-accent-text:#fff;--naija-border:#d9dde0;--naija-radius:10px;--naija-font:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;font-family:var(--naija-font)}
 :host([data-display="inline"]){display:block;position:relative;width:100%;line-height:normal;contain:layout style paint}
 :host([data-display="overlay"]){display:block;position:fixed;inset:0;width:100vw;height:100vh;height:100dvh;z-index:2147483647;line-height:normal}
 *{box-sizing:border-box}
 button{font:inherit}
 button:focus-visible{outline:3px solid #fff;outline-offset:3px}
-.naija-frame{position:relative;display:grid;place-items:center;overflow:hidden;margin-inline:auto;max-width:100%;background:#fff}
-.naija-click{display:block;position:relative;width:100%;height:100%;margin:0;padding:0;border:0;background:transparent;color:inherit;cursor:pointer}
+.naija-frame{position:relative;display:grid;place-items:center;overflow:hidden;margin-inline:auto;max-width:100%;background:var(--naija-surface);border-radius:var(--naija-radius)}
+.naija-click{display:block;position:relative;width:100%;height:100%;margin:0;padding:0;border:0;background:transparent;color:inherit;cursor:pointer;text-align:left}
 .naija-banner-img,.naija-companion{display:block;width:100%;height:100%;object-fit:contain}
 .naija-badge{position:absolute;top:4px;left:4px;z-index:3;padding:3px 5px;border-radius:3px;background:rgba(0,0,0,.72);color:#fff;font:700 10px/1 system-ui,sans-serif;letter-spacing:.02em;pointer-events:none}
+.naija-badge-inline{display:inline-flex;align-items:center;padding:2px 6px;border-radius:4px;background:rgba(0,0,0,.72);color:#fff;font:700 10px/1.2 system-ui,sans-serif;letter-spacing:.02em}
 .naija-overlay{position:absolute;inset:0;display:grid;place-items:center;overflow:hidden;background:#000;color:#fff}
 .naija-media-shell{position:absolute;inset:0;display:grid;place-items:center;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
 .naija-media{display:block;width:100%;height:100%;min-width:0;min-height:0;object-fit:contain;background:#000}
@@ -25,18 +28,40 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .naija-close{top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));width:44px;height:44px;padding:0;font-size:24px;line-height:1}
 .naija-sound{right:max(12px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));padding:0 14px;font-size:13px;font-weight:700}
 .naija-play{inset:50% auto auto 50%;transform:translate(-50%,-50%);padding:0 18px;font-size:14px;font-weight:700}
-.naija-audio{display:flex;flex-direction:column;gap:10px;width:min(100%,420px);margin-inline:auto;padding:10px;border:1px solid #d9dde0;border-radius:10px;background:#fff;color:#111}
+.naija-audio{display:flex;flex-direction:column;gap:10px;width:min(100%,420px);margin-inline:auto;padding:10px;border:1px solid var(--naija-border);border-radius:var(--naija-radius);background:var(--naija-surface);color:var(--naija-text)}
+.naija-audio-ambient{display:flex;align-items:center;gap:10px;width:min(100%,420px);margin-inline:auto;padding:8px 10px;border:1px solid var(--naija-border);border-radius:var(--naija-radius);background:var(--naija-surface);color:var(--naija-text)}
+.naija-audio-thumb{flex:0 0 auto;width:44px;height:44px;border-radius:6px;overflow:hidden;position:relative;background:#000}
+.naija-audio-thumb img{display:block;width:100%;height:100%;object-fit:cover}
+.naija-audio-meta{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.naija-audio-title{font-size:13px;font-weight:700;color:var(--naija-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
+.naija-audio-artist{font-size:11px;color:var(--naija-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0}
 .naija-audio-row{display:flex;align-items:center;gap:10px}
-.naija-audio-btn{flex:0 0 auto;width:44px;height:44px;border:0;border-radius:50%;background:#0a7d33;color:#fff;font-size:15px;cursor:pointer;padding:0}
-.naija-audio-btn:focus-visible{outline-color:#0a7d33}
-.naija-progress{position:relative;flex:1 1 auto;height:8px;background:rgba(0,0,0,.15);border-radius:999px;overflow:hidden}
+.naija-audio-btn{flex:0 0 auto;width:44px;height:44px;border:0;border-radius:50%;background:var(--naija-accent);color:var(--naija-accent-text);font-size:15px;cursor:pointer;padding:0}
+.naija-audio-btn:focus-visible{outline:3px solid var(--naija-accent);outline-offset:2px}
+.naija-audio-cta{flex:0 0 auto;min-height:36px;padding:0 12px;border:1px solid var(--naija-border);border-radius:999px;background:transparent;color:var(--naija-text);font-size:12px;font-weight:700;cursor:pointer}
+.naija-progress{position:relative;flex:1 1 auto;height:8px;background:rgba(128,128,128,.22);border-radius:999px;overflow:hidden}
 .naija-overlay .naija-progress{position:absolute;left:max(16px,env(safe-area-inset-left));right:max(16px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));z-index:3;background:rgba(255,255,255,.32)}
-.naija-progress-fill{position:absolute;inset:0;width:0%;background:#0a7d33;transition:width .1s linear}
+.naija-progress-fill{position:absolute;inset:0;width:0%;background:var(--naija-accent);transition:width .1s linear}
 .naija-overlay .naija-progress-fill{background:#fff}
+.naija-native{position:relative;display:flex;flex-direction:column;gap:10px;width:100%;padding:12px;border:1px solid var(--naija-border);border-radius:var(--naija-radius);background:var(--naija-surface);color:var(--naija-text)}
+.naija-native-compact{flex-direction:row;align-items:center;gap:12px}
+.naija-native-tile{max-width:340px;margin-inline:auto}
+.naija-native-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.naija-native-brand{display:flex;align-items:center;gap:8px;min-width:0}
+.naija-native-icon{width:28px;height:28px;border-radius:6px;object-fit:cover;flex:0 0 auto}
+.naija-native-brand-name{font-size:12px;font-weight:700;color:var(--naija-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.naija-native-media{width:100%;aspect-ratio:16/9;border-radius:calc(max(var(--naija-radius) - 4px, 0px));overflow:hidden;background:rgba(128,128,128,.12)}
+.naija-native-compact .naija-native-media{width:92px;height:92px;aspect-ratio:1/1;flex:0 0 auto}
+.naija-native-media img{display:block;width:100%;height:100%;object-fit:cover}
+.naija-native-copy{display:flex;flex-direction:column;gap:4px;min-width:0;flex:1 1 auto}
+.naija-native-title{margin:0;font-size:15px;font-weight:800;line-height:1.25;color:var(--naija-text)}
+.naija-native-body{margin:0;font-size:13px;line-height:1.45;color:var(--naija-muted)}
+.naija-native-cta{display:inline-flex;align-items:center;justify-content:center;align-self:flex-start;min-height:44px;padding:0 16px;border:0;border-radius:calc(max(var(--naija-radius) - 2px, 4px));background:var(--naija-accent);color:var(--naija-accent-text);font-size:13px;font-weight:700;cursor:pointer}
+.naija-native-cta:focus-visible{outline:3px solid var(--naija-accent);outline-offset:2px}
 .naija-test{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;width:100%;height:100%;background:linear-gradient(135deg,#075f29,#0c9a42);color:#fff;text-align:center}
 .naija-test-title{font-weight:800;font-size:14px;margin:0}
 .naija-test-sub{font-size:11px;opacity:.9;margin:0}
-.naija-test-full{width:min(100%,480px);height:min(100%,640px);border-radius:10px}
+.naija-test-full{width:min(100%,480px);height:min(100%,640px);border-radius:var(--naija-radius)}
 .naija-test-strip{min-height:50px;padding:10px;border-radius:6px}
 @media (prefers-reduced-motion:reduce){.naija-progress-fill{transition:none}}
 `;
@@ -50,13 +75,14 @@ export interface Surface {
   root: ShadowRoot;
 }
 
-export function createSurface(display: DisplayKind, format: string): Surface {
+export function createSurface(display: DisplayKind, format: string, theme?: AdTheme): Surface {
   const host = document.createElement('div');
   host.dataset.naijaAds = format;
   host.dataset.display = display;
   const root = host.attachShadow({ mode: 'closed' });
   const style = document.createElement('style');
-  style.textContent = CSS;
+  const resolved = theme ? themeCssBlock(resolveTheme(theme)) : '';
+  style.textContent = resolved ? `${CSS}\n${resolved}` : CSS;
   root.appendChild(style);
   testRoots.set(host, root);
   return { host, root };

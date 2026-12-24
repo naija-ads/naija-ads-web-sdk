@@ -6,9 +6,11 @@
  */
 
 export type AdMode = 'test' | 'live';
-export type AdType = 'banner' | 'interstitial' | 'rewarded' | 'audio';
+export type AdType = 'banner' | 'interstitial' | 'rewarded' | 'audio' | 'native';
 export type DeviceType = 'phone' | 'tablet' | 'desktop';
 export type BannerLayout = 'anchored' | 'inline';
+export type NativeLayout = 'card' | 'compact' | 'tile';
+export type AudioPlaybackMode = 'card' | 'ambient';
 
 // ---------------------------------------------------------------------------
 // Wire types (snake_case, exactly as the Go server encodes them)
@@ -22,11 +24,27 @@ export interface AdRequestWire {
   mode: string;
   context: {
     country?: string;
+    location?: string;
     category?: string;
     slot_width_dp?: number;
     slot_height_dp?: number;
     device_type?: string;
   };
+}
+
+export interface TrackWire {
+  title?: string | null;
+  artist?: string | null;
+  genre?: string | null;
+  mood?: string | null;
+  is_explicit?: boolean;
+}
+
+export interface NativeWire {
+  headline: string;
+  body: string;
+  cta_label: string;
+  brand_name: string;
 }
 
 export interface CreativeWire {
@@ -39,7 +57,10 @@ export interface CreativeWire {
   poster_url?: string | null;
   companion_url?: string | null;
   companion_size?: string | null;
+  icon_url?: string | null;
   pixel_ratio?: number;
+  track?: TrackWire | null;
+  native?: NativeWire | null;
 }
 
 export interface AdResponseWire {
@@ -90,8 +111,23 @@ export interface EventAckWire {
 // Public types (camelCase SDK surface)
 // ---------------------------------------------------------------------------
 
+export interface TrackInfo {
+  title?: string;
+  artist?: string;
+  genre?: string;
+  mood?: string;
+  isExplicit: boolean;
+}
+
+export interface NativeAssets {
+  headline: string;
+  body: string;
+  ctaLabel: string;
+  brandName: string;
+}
+
 export interface Creative {
-  kind: 'image' | 'gif' | 'video' | 'audio' | string;
+  kind: 'image' | 'gif' | 'video' | 'audio' | 'native' | string;
   mimeType: string;
   url: string;
   width?: number;
@@ -100,7 +136,10 @@ export interface Creative {
   posterUrl?: string;
   companionUrl?: string;
   companionSize?: string;
+  iconUrl?: string;
   pixelRatio?: number;
+  track?: TrackInfo;
+  native?: NativeAssets;
 }
 
 export interface AdResponse {
@@ -161,7 +200,25 @@ function mapCreative(w: CreativeWire): Creative {
     posterUrl: w.poster_url ?? undefined,
     companionUrl: w.companion_url ?? undefined,
     companionSize: w.companion_size ?? undefined,
+    iconUrl: w.icon_url ?? undefined,
     pixelRatio: w.pixel_ratio,
+    track: w.track
+      ? {
+          title: w.track.title ?? undefined,
+          artist: w.track.artist ?? undefined,
+          genre: w.track.genre ?? undefined,
+          mood: w.track.mood ?? undefined,
+          isExplicit: w.track.is_explicit === true,
+        }
+      : undefined,
+    native: w.native
+      ? {
+          headline: w.native.headline,
+          body: w.native.body,
+          ctaLabel: w.native.cta_label,
+          brandName: w.native.brand_name,
+        }
+      : undefined,
   };
 }
 

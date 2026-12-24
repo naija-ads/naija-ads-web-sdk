@@ -1,14 +1,9 @@
-/** RFC 4122 v4 UUID, used for event_id (idempotency) and session fallbacks. */
+/** RFC 4122 v4 UUID, used for event_id (idempotency) and session identifiers. */
 export function uuid(): string {
   const crypto = globalThis.crypto;
   if (crypto && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
   if (!crypto || typeof crypto.getRandomValues !== 'function') {
-    // Last resort (very old browsers): Math.random is weaker but keeps the SDK working.
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (ch) => {
-      const r = (Math.random() * 16) | 0;
-      const v = ch === 'x' ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
-    });
+    throw new Error('Web Crypto API (crypto.randomUUID or crypto.getRandomValues) is required.');
   }
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);

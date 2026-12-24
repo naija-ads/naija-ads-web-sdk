@@ -118,7 +118,7 @@ describe('AudioAd', () => {
     await until(() => eventBodies(fetchMock as never).some((b) => b.event_type === 'audio_completed'));
 
     const types = eventBodies(fetchMock as never).map((b) => b.event_type);
-    expect(types).toEqual(['impression', 'audio_started', 'audio_completed']);
+    expect(types).toEqual(['impression', 'audio_started', 'audio_q1', 'audio_q2', 'audio_q3', 'audio_completed']);
     const impression = eventBodies(fetchMock as never).find((b) => b.event_type === 'impression');
     expect(impression?.render_token).toBe('atok_1');
 
@@ -146,6 +146,39 @@ describe('AudioAd', () => {
     const types = eventBodies(fetchMock as never).map((b) => b.event_type);
     expect(types).toEqual(['impression', 'audio_started']);
     expect(types).not.toContain('audio_completed');
+  });
+
+  it('ambient mode renders compact now-playing pill with track metadata and supports volume ducking', async () => {
+    stubFetch({
+      ...LIVE_FILL,
+      creative: {
+        ...LIVE_FILL.creative,
+        track: { title: 'Lagos Nights', artist: 'Kola Boy', genre: 'afrobeats', is_explicit: false },
+      },
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+    const pending = getInitialized().loadAudio('pl_audio', {
+      container,
+      playbackMode: 'ambient',
+      volume: 0.8,
+      theme: { mode: 'dark', accentColor: '#16a34a' },
+    });
+    await flush();
+    const root = audioRoot(container);
+    (root.querySelector('img') as HTMLImageElement).dispatchEvent(new Event('load'));
+    const ad = await pending;
+
+    expect(root.querySelector('.naija-audio-ambient')).not.toBeNull();
+    expect(root.querySelector('.naija-audio-title')?.textContent).toBe('Lagos Nights');
+    expect(ad.track?.artist).toBe('Kola Boy');
+
+    const audio = root.querySelector('audio') as HTMLAudioElement;
+    expect(audio.volume).toBeCloseTo(0.8);
+    ad.duck(0.25);
+    expect(audio.volume).toBeCloseTo(0.2);
+    ad.unduck();
+    expect(audio.volume).toBeCloseTo(0.8);
+    ad.destroy();
   });
 
   it('destroying mid-playback cancels the simulated completion', async () => {
