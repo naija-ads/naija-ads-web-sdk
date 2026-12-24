@@ -62,9 +62,9 @@ export type { InterstitialAd, InterstitialOutcome } from './interstitial';
 export type { RewardOutcome, RewardedAd, RewardedOptions } from './rewarded';
 
 /** Temporary production API host until a custom domain is attached. */
-export const DEFAULT_BASE_URL = 'https://naija-ads-api.fly.dev';
+export const DEFAULT_BASE_URL = 'https://naija-ads-api.pxxlspace.cv';
 /** Staging API host for integration testing against staging inventory. */
-export const STAGING_BASE_URL = 'https://naija-ads-api-staging.fly.dev';
+export const STAGING_BASE_URL = 'https://naija-ads-api-staging.pxxlspace.cv';
 
 export interface NaijaAdsConfig {
   /** Public APP_ID from the dashboard. Never a secret. */
