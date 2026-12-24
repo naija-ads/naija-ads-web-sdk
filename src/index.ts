@@ -20,10 +20,14 @@ import type { BannerOptions } from './banner';
 import { ApiClient } from './client';
 import { NaijaAdsError } from './errors';
 import { InterstitialAd } from './interstitial';
+import { NativeAd } from './native';
+import type { NativeAssetSnapshot, NativeOptions } from './native';
 import { detectDeviceType, measureWidthDp, slotHeightDp } from './render';
 import { RewardedAd } from './rewarded';
 import type { RewardedOptions } from './rewarded';
 import { getSessionId } from './session';
+import { resolveTheme } from './theme';
+import type { AdTheme, ResolvedTheme, ThemeMode } from './theme';
 import type {
   AdMode,
   AdResponse,
@@ -32,22 +36,28 @@ import type {
 } from './types';
 import { VERSION } from './version';
 
-export { VERSION };
+export { VERSION, resolveTheme };
 export { isNaijaAdsError, NaijaAdsError } from './errors';
 export type { ErrorCode } from './errors';
 export type { AdEventHandler, AdEventMap, ClickEvent, ImpressionEvent } from './base';
+export type { AdTheme, ResolvedTheme, ThemeMode };
 export type {
   AdMode,
   AdResponse,
   AdType,
+  AudioPlaybackMode,
   Creative,
   BannerLayout,
   DeviceType,
   EventAck,
+  NativeAssets,
+  NativeLayout,
   RewardResult,
+  TrackInfo,
 } from './types';
 export type { BannerAd, BannerOptions } from './banner';
 export type { AudioAd, AudioOptions } from './audio';
+export type { NativeAd, NativeAssetSnapshot, NativeOptions };
 export type { InterstitialAd, InterstitialOutcome } from './interstitial';
 export type { RewardOutcome, RewardedAd, RewardedOptions } from './rewarded';
 
@@ -67,6 +77,8 @@ export interface NaijaAdsConfig {
   includeClientTime?: boolean;
   /** Log request/fill/event lifecycle to console.debug. Default false. */
   debug?: boolean;
+  /** Global design-token theme applied to all ad formats unless overridden per slot (ADR 0027). */
+  theme?: AdTheme;
 }
 
 export interface NaijaAds {
@@ -75,6 +87,7 @@ export interface NaijaAds {
   loadInterstitial(placementId: string): Promise<InterstitialAd>;
   loadRewarded(placementId: string, options?: RewardedOptions): Promise<RewardedAd>;
   loadAudio(placementId: string, options?: AudioOptions): Promise<AudioAd>;
+  loadNative(placementId: string, options?: NativeOptions): Promise<NativeAd>;
   /** Tears down every ad created by this instance (timers, overlays, media). */
   destroyAll(): void;
 }
@@ -108,6 +121,7 @@ function validateAndCreate(config: NaijaAdsConfig): Impl {
       debug: config.debug,
     }),
     getSessionId(),
+    config.theme,
   );
 }
 
@@ -143,11 +157,18 @@ function noFillError(placementId: string, response: AdResponse): NaijaAdsError {
 class Impl implements NaijaAds {
   readonly sessionId: string;
   private readonly client: ApiClient;
+  private readonly defaultTheme?: AdTheme;
   private readonly ads = new Set<BaseAd>();
 
-  constructor(client: ApiClient, sessionId: string) {
+  constructor(client: ApiClient, sessionId: string, defaultTheme?: AdTheme) {
     this.client = client;
     this.sessionId = sessionId;
+    this.defaultTheme = defaultTheme;
+  }
+
+  private mergeTheme(slotTheme?: AdTheme): AdTheme | undefined {
+    if (!this.defaultTheme && !slotTheme) return undefined;
+    return { ...this.defaultTheme, ...slotTheme };
   }
 
   async loadBanner(placementId: string, options: BannerOptions = {}): Promise<BannerAd> {
@@ -180,7 +201,7 @@ class Impl implements NaijaAds {
       },
       reload: (slot) => requestFor(slot, resolvedLayout),
     };
-    const ad = new BannerAd(deps, placementId, options);
+    const ad = new BannerAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
     adRef = ad;
     this.ads.add(ad);
     if (options.container) await ad.show(options.container);
@@ -232,7 +253,25 @@ class Impl implements NaijaAds {
         if (adRef) this.ads.delete(adRef);
       },
     };
-    const ad = new AudioAd(deps, placementId, options);
+    const ad = new AudioAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
+    adRef = ad;
+    this.ads.add(ad);
+    if (options.container) await ad.show(options.container);
+    return ad;
+  }
+
+  async loadNative(placementId: string, options: NativeOptions = {}): Promise<NativeAd> {
+    const response = await this.request(placementId, 'native');
+    let adRef: NativeAd | undefined;
+    const deps: AdDeps = {
+      client: this.client,
+      sessionId: this.sessionId,
+      response,
+      onDestroy: () => {
+        if (adRef) this.ads.delete(adRef);
+      },
+    };
+    const ad = new NativeAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
     adRef = ad;
     this.ads.add(ad);
     if (options.container) await ad.show(options.container);

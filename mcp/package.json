@@ -1,0 +1,17 @@
+{
+  "name": "@naija-ads/mcp",
+  "version": "0.1.0",
+  "description": "Model Context Protocol (MCP) server for Naija Ads SDK developer experience: format specs, framework codegen, integration linter, and test-mode request verifier.",
+  "type": "module",
+  "bin": {
+    "naija-ads-mcp": "./server.mjs"
+  },
+  "scripts": {
+    "start": "node ./server.mjs",
+    "test": "node --test ./server.test.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "Apache-2.0"
+}
