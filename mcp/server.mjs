@@ -74,7 +74,7 @@ const TOOLS = [
         app_id: { type: 'string' },
         placement_id: { type: 'string' },
         ad_type: { type: 'string', enum: ['banner', 'interstitial', 'rewarded', 'audio', 'native'] },
-        base_url: { type: 'string', description: 'API base URL. Defaults to https://naija-ads-api-staging.fly.dev' },
+        base_url: { type: 'string', description: 'API base URL. Defaults to https://naija-ads-api-staging.pxxlspace.cv' },
         slot_width_dp: { type: 'number', description: 'Optional banner slot width in CSS px.' },
       },
       required: ['app_id', 'placement_id', 'ad_type'],
@@ -188,7 +188,7 @@ export async function handleRpcRequest(msg, fetchImpl = globalThis.fetch) {
     }
 
     if (name === 'test_ad_request') {
-      const baseUrl = (args.base_url ?? 'https://naija-ads-api-staging.fly.dev').replace(/\/+$/, '');
+      const baseUrl = (args.base_url ?? 'https://naija-ads-api-staging.pxxlspace.cv').replace(/\/+$/, '');
       if (!/^https?:\/\//i.test(baseUrl)) {
         return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: 'base_url must be http(s).' }] } };
       }
