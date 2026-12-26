@@ -247,4 +247,115 @@ describe('BannerAd', () => {
     await expect(pending).rejects.toMatchObject({ code: 'creative_failed' });
     expect(eventBodies(fetchMock as never).some((body) => body.event_type === 'impression')).toBe(false);
   });
+
+  it('auto-refreshes DOM banners by default after 60s of visible time and emits refresh', async () => {
+    vi.useFakeTimers();
+    try {
+      let reqN = 0;
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith('/v1/ads/request')) {
+          reqN += 1;
+          return jsonResponse(200, {
+            fill: true, test: true, impression_id: `imp_${reqN}`, ad_type: 'banner',
+            banner_size: '320x50', expires_in: 600,
+          });
+        }
+        return jsonResponse(202, { accepted: true, duplicate: false });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
+
+      const pending = getInitialized().loadBanner('pl_banner', { container });
+      await vi.advanceTimersByTimeAsync(100);
+      const ad = await pending;
+      const onRefresh = vi.fn();
+      ad.on('refresh', onRefresh);
+
+      // Should not refresh before 60s
+      await vi.advanceTimersByTimeAsync(58_000);
+      expect(reqN).toBe(1);
+
+      // Hits 60s default visible refresh -> fetches second banner & emits refresh
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(reqN).toBe(2);
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+      expect(onRefresh).toHaveBeenCalledWith(expect.objectContaining({ impressionId: 'imp_2' }));
+      ad.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('allows opting out of auto-refresh with refreshIntervalMs: 0', async () => {
+    vi.useFakeTimers();
+    try {
+      let reqN = 0;
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith('/v1/ads/request')) {
+          reqN += 1;
+          return jsonResponse(200, {
+            fill: true, test: true, impression_id: `imp_${reqN}`, ad_type: 'banner',
+            banner_size: '320x50', expires_in: 600,
+          });
+        }
+        return jsonResponse(202, { accepted: true, duplicate: false });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
+
+      const pending = getInitialized().loadBanner('pl_banner', { container, refreshIntervalMs: 0 });
+      await vi.advanceTimersByTimeAsync(100);
+      const ad = await pending;
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(reqN).toBe(1);
+      ad.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('showCustom renders custom surfaces and auto-refreshes via SDK timer', async () => {
+    vi.useFakeTimers();
+    try {
+      let reqN = 0;
+      const fetchMock = vi.fn(async (input: string | URL | Request) => {
+        if (String(input).endsWith('/v1/ads/request')) {
+          reqN += 1;
+          return jsonResponse(200, {
+            fill: true, test: false, impression_id: `imp_c_${reqN}`, ad_type: 'banner',
+            banner_size: '320x50', expires_in: 600,
+            creative: { kind: 'image', mime_type: 'image/png', url: `http://cdn/banner_${reqN}.png`, width: 320, height: 50 },
+            click_url: 'https://www.seekerexchange.com/',
+            render_token: `tok_c_${reqN}`,
+          });
+        }
+        return jsonResponse(202, { accepted: true, duplicate: false });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+
+      const ad = await getInitialized().loadBanner('pl_banner', {
+        layout: 'anchored',
+        widthDp: 320,
+        maxHeightDp: 50,
+        refreshIntervalMs: 30_000,
+      });
+      const renderedUrls: string[] = [];
+      const onRefresh = vi.fn();
+      ad.on('refresh', onRefresh);
+
+      await ad.showCustom((snap) => {
+        if (snap.creative?.url) renderedUrls.push(snap.creative.url);
+        return true;
+      });
+      expect(renderedUrls).toEqual(['http://cdn/banner_1.png']);
+
+      await vi.advanceTimersByTimeAsync(31_000);
+      expect(renderedUrls).toEqual(['http://cdn/banner_1.png', 'http://cdn/banner_2.png']);
+      expect(onRefresh).toHaveBeenCalledTimes(1);
+      ad.destroy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

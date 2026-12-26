@@ -110,7 +110,7 @@ SDKs MUST map `fill: false` to `NaijaAdsError('no_fill', ..., { reason })`.
 
 | Format | Method | Rendering Model | Allowed Media Events | Viewability Threshold (server-evaluated) |
 | --- | --- | --- | --- | --- |
-| `banner` | `loadBanner(plc, opts)` | Inline Shadow DOM (`anchored` strips or `inline` rects); optional visible-only refresh ≥30s | None | ≥5000 bps for ≥1000 ms |
+| `banner` | `loadBanner(plc, opts)` | Inline Shadow DOM (`anchored` strips or `inline` rects) or custom canvas (`showCustom`); Google-style visible-only auto-refresh enabled by default (60s; min 30s; `0` disables) | None | ≥5000 bps for ≥1000 ms |
 | `interstitial` | `loadInterstitial(plc, opts)` | Fullscreen modal Shadow DOM (`100dvh`, safe-area, focus trap, scroll lock, immediate close button) | `video_started`, `video_completed` (video only) | ≥5000 bps for ≥1000 ms (image) / ≥2000 ms (video) |
 | `rewarded` | `loadRewarded(plc, opts)` | Fullscreen modal Shadow DOM; closing early yields `{ rewarded: false }`; completion awaits server `reward` confirmation | `video_started`, `video_completed` | ≥5000 bps for ≥2000 ms |
 | `audio` | `loadAudio(plc, opts)` | `card` (companion + player) OR `ambient` (compact now-playing pill + volume/ducking API for games/music apps) | `audio_started`, `audio_q1`, `audio_q2`, `audio_q3`, `audio_completed` | Companion ≥5000 bps for ≥1000 ms + `audible` flag |

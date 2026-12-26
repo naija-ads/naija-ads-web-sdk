@@ -1,13 +1,13 @@
-/** Layout-safe fixed/adaptive banners (backend ADR 0012/0022). */
+/** Layout-safe fixed/adaptive banners with Google-style visible auto-refresh (backend ADR 0012/0022). */
 import type { AdDeps } from './base';
 import { BaseAd } from './base';
 import { NaijaAdsError } from './errors';
 import { createSurface, el, measureWidthDp, parseSize, waitForPaint } from './render';
 import type { AdTheme } from './theme';
-import type { AdResponse, BannerLayout, DeviceType } from './types';
+import type { AdResponse, BannerLayout, Creative, DeviceType } from './types';
 
 export interface BannerOptions {
-  /** Render immediately into this element; otherwise call show() later. */
+  /** Render immediately into this element; otherwise call show() or showCustom() later. */
   container?: HTMLElement;
   /** Placement layout. Send this so the first request can apply a safe height ceiling. */
   layout?: BannerLayout;
@@ -15,7 +15,10 @@ export interface BannerOptions {
   widthDp?: number;
   maxHeightDp?: number;
   deviceType?: DeviceType;
-  /** Visible on-screen time between requests. 0 (default) disables; minimum 30s. */
+  /**
+   * Visible on-screen time between automatic refreshes, in ms.
+   * Defaults to 60_000 (60s, Google AdMob/AdSense standard). Pass 0 to disable; minimum 30_000.
+   */
   refreshIntervalMs?: number;
   /** Re-request after material container-width changes. Default true. */
   autoResize?: boolean;
@@ -23,21 +26,35 @@ export interface BannerOptions {
   theme?: AdTheme;
 }
 
+export interface BannerCreativeSnapshot {
+  impressionId: string;
+  creative?: Creative;
+  size: string | null;
+  clickUrl: string | null;
+  renderToken: string;
+  test: boolean;
+}
+
+export type BannerCustomRenderer = (snapshot: BannerCreativeSnapshot) => void | boolean | Promise<void | boolean>;
+
 export interface BannerDeps extends AdDeps {
   /** Requests a fresh ad using current slot geometry. */
   reload: (slot: HTMLElement | null) => Promise<AdResponse>;
 }
 
-const MIN_REFRESH_MS = 30_000;
+/** Default Google-style visible auto-refresh interval (60 seconds). */
+export const DEFAULT_REFRESH_MS = 60_000;
+/** Minimum allowed banner refresh interval (30 seconds) to protect viewability. */
+export const MIN_REFRESH_MS = 30_000;
 const TICK_MS = 1_000;
 const RESIZE_DEBOUNCE_MS = 200;
 
 export function validateBannerOptions(options: BannerOptions): void {
-  const refresh = options.refreshIntervalMs ?? 0;
+  const refresh = options.refreshIntervalMs ?? DEFAULT_REFRESH_MS;
   if (!Number.isFinite(refresh) || (refresh !== 0 && refresh < MIN_REFRESH_MS)) {
     throw new NaijaAdsError(
       'invalid_config',
-      `refreshIntervalMs must be 0 (disabled) or at least ${MIN_REFRESH_MS}; 60 seconds is recommended.`,
+      `refreshIntervalMs must be 0 (disabled) or at least ${MIN_REFRESH_MS}; ${DEFAULT_REFRESH_MS / 1000} seconds is the default.`,
     );
   }
   if (options.layout !== undefined && options.layout !== 'anchored' && options.layout !== 'inline') {
@@ -62,22 +79,35 @@ export class BannerAd extends BaseAd {
   private refreshInFlight: Promise<void> | null = null;
   private slot: HTMLElement | null = null;
   private host: HTMLElement | null = null;
+  private customRenderer: BannerCustomRenderer | null = null;
   private visible = false;
   private visibleMs = 0;
   private measuredWidth: number | undefined;
   private attemptedImpressionId: string | null = null;
+  private hasShownOnce = false;
 
   constructor(deps: BannerDeps, placementId: string, options: BannerOptions = {}) {
     super(deps, placementId);
     this.reload = deps.reload;
     validateBannerOptions(options);
-    const refresh = options.refreshIntervalMs ?? 0;
-    this.refreshMs = refresh;
+    this.refreshMs = options.refreshIntervalMs ?? DEFAULT_REFRESH_MS;
     this.autoResize = options.autoResize !== false && options.widthDp === undefined;
     this.theme = options.theme;
   }
 
-  /** Renders one server response into `slot`, then attests paint. */
+  /** Returns the currently active banner creative & metadata snapshot. */
+  getCreative(): BannerCreativeSnapshot {
+    return {
+      impressionId: this.impressionId,
+      creative: this.creative,
+      size: this.size,
+      clickUrl: this.clickUrl,
+      renderToken: this.renderToken,
+      test: this.test,
+    };
+  }
+
+  /** Renders one server response into `slot`, attests paint, and starts visible auto-refresh. */
   async show(slot: HTMLElement): Promise<void> {
     if (this.destroyed) throw new NaijaAdsError('destroyed', 'This banner was destroyed. Load a new one.');
     this.assertFresh();
@@ -86,25 +116,102 @@ export class BannerAd extends BaseAd {
     }
     this.attemptedImpressionId = this.impressionId;
     this.slot = slot;
+    this.customRenderer = null;
     this.measuredWidth = measureWidthDp(slot);
-    this.host?.remove();
+
+    const isRefresh = this.hasShownOnce;
+    const prevHost = this.host;
+    const prevPosition = prevHost ? prevHost.style.position : '';
+    const prevInset = prevHost ? prevHost.style.inset : '';
+    const prevPointer = prevHost ? prevHost.style.pointerEvents : '';
 
     const surface = createSurface('inline', 'banner', this.theme);
     this.host = surface.host;
     try {
       const { node, paintTarget } = this.buildNode();
       surface.root.appendChild(node);
-      slot.appendChild(surface.host);
+      if (prevHost && prevHost.parentElement === slot) {
+        // Keep previous banner visible behind the incoming banner while it decodes
+        // so refreshes never flash blank or collapse layout height.
+        prevHost.style.position = 'absolute';
+        prevHost.style.inset = '0';
+        prevHost.style.pointerEvents = 'none';
+        slot.insertBefore(surface.host, prevHost);
+      } else {
+        prevHost?.remove();
+        slot.appendChild(surface.host);
+      }
       await waitForPaint(paintTarget);
+      prevHost?.remove();
       await this.sendImpression();
+      this.hasShownOnce = true;
       this.startViewability(surface.host, 'image');
       this.observeVisibility();
       this.observeResize();
       this.scheduleRefresh();
+      if (isRefresh) {
+        this.emit('refresh', {
+          impressionId: this.impressionId,
+          creative: this.creative,
+          size: this.size,
+          clickUrl: this.clickUrl,
+          test: this.test,
+        });
+      }
     } catch (err) {
       this.abandonImpression();
       surface.host.remove();
-      if (this.host === surface.host) this.host = null;
+      if (prevHost && prevHost.isConnected) {
+        prevHost.style.position = prevPosition;
+        prevHost.style.inset = prevInset;
+        prevHost.style.pointerEvents = prevPointer;
+        this.host = prevHost;
+      } else if (this.host === surface.host) {
+        this.host = null;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Renders into a custom surface (e.g. WebGL / Canvas / Godot in-world billboard) while
+   * keeping impression attestation and Google-style auto-refresh managed inside the SDK.
+   * Return `false` from `render` if the creative failed to decode/paint so no impression is sent.
+   */
+  async showCustom(render: BannerCustomRenderer): Promise<void> {
+    if (this.destroyed) throw new NaijaAdsError('destroyed', 'This banner was destroyed. Load a new one.');
+    this.assertFresh();
+    if (this.attemptedImpressionId === this.impressionId) {
+      throw new NaijaAdsError('invalid_config', 'This banner response was already shown. Call refresh() for a new impression.');
+    }
+    this.attemptedImpressionId = this.impressionId;
+    this.slot = null;
+    this.host?.remove();
+    this.host = null;
+    this.customRenderer = render;
+
+    const isRefresh = this.hasShownOnce;
+    const snap = this.getCreative();
+    try {
+      const rendered = await render(snap);
+      if (rendered === false) {
+        throw new NaijaAdsError('creative_failed', 'The custom banner surface failed to render the creative; no impression was sent.');
+      }
+      await this.sendImpression();
+      this.hasShownOnce = true;
+      this.visible = true;
+      this.scheduleRefresh();
+      if (isRefresh) {
+        this.emit('refresh', {
+          impressionId: this.impressionId,
+          creative: this.creative,
+          size: this.size,
+          clickUrl: this.clickUrl,
+          test: this.test,
+        });
+      }
+    } catch (err) {
+      this.abandonImpression();
       throw err;
     }
   }
@@ -120,7 +227,7 @@ export class BannerAd extends BaseAd {
   }
 
   private async performRefresh(): Promise<void> {
-    if (this.destroyed || !this.slot) return;
+    if (this.destroyed || (!this.slot && !this.customRenderer)) return;
     const response = await this.reload(this.slot);
     if (this.destroyed) return;
     if (!response.fill) {
@@ -129,7 +236,11 @@ export class BannerAd extends BaseAd {
     }
     this.visibleMs = 0;
     this.applyResponse(response);
-    await this.show(this.slot);
+    if (this.slot) {
+      await this.show(this.slot);
+    } else if (this.customRenderer) {
+      await this.showCustom(this.customRenderer);
+    }
   }
 
   destroy(): void {
@@ -141,13 +252,14 @@ export class BannerAd extends BaseAd {
     this.host?.remove();
     this.host = null;
     this.slot = null;
+    this.customRenderer = null;
     this.onDestroy?.();
   }
 
   private scheduleRefresh(): void {
     if (this.refreshMs <= 0 || this.timer !== null || this.destroyed) return;
     this.timer = setInterval(() => {
-      if (!this.visible || document.visibilityState !== 'visible') return;
+      if (this.refreshInFlight || !this.visible || document.visibilityState !== 'visible') return;
       this.visibleMs += TICK_MS;
       if (this.visibleMs < this.refreshMs) return;
       this.visibleMs = 0;

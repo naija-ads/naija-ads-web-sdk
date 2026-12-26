@@ -14,8 +14,7 @@ import type { AdDeps } from './base';
 import type { BaseAd } from './base';
 import { AudioAd } from './audio';
 import type { AudioOptions } from './audio';
-import { BannerAd } from './banner';
-import { validateBannerOptions } from './banner';
+import { BannerAd, DEFAULT_REFRESH_MS, MIN_REFRESH_MS, validateBannerOptions } from './banner';
 import type { BannerOptions } from './banner';
 import { ApiClient } from './client';
 import { NaijaAdsError } from './errors';
@@ -36,10 +35,10 @@ import type {
 } from './types';
 import { VERSION } from './version';
 
-export { VERSION, resolveTheme };
+export { VERSION, resolveTheme, DEFAULT_REFRESH_MS, MIN_REFRESH_MS };
 export { isNaijaAdsError, NaijaAdsError } from './errors';
 export type { ErrorCode } from './errors';
-export type { AdEventHandler, AdEventMap, ClickEvent, ImpressionEvent } from './base';
+export type { AdEventHandler, AdEventMap, ClickEvent, ImpressionEvent, RefreshEvent } from './base';
 export type { AdTheme, ResolvedTheme, ThemeMode };
 export type {
   AdMode,
@@ -55,7 +54,7 @@ export type {
   RewardResult,
   TrackInfo,
 } from './types';
-export type { BannerAd, BannerOptions } from './banner';
+export type { BannerAd, BannerCreativeSnapshot, BannerCustomRenderer, BannerOptions } from './banner';
 export type { AudioAd, AudioOptions } from './audio';
 export type { NativeAd, NativeAssetSnapshot, NativeOptions };
 export type { InterstitialAd, InterstitialOutcome } from './interstitial';
