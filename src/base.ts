@@ -28,9 +28,18 @@ export interface ClickEvent {
   test: boolean;
 }
 
+export interface RefreshEvent {
+  impressionId: string;
+  creative?: Creative;
+  size: string | null;
+  clickUrl: string | null;
+  test: boolean;
+}
+
 export interface AdEventMap {
   impression: ImpressionEvent;
   click: ClickEvent;
+  refresh: RefreshEvent;
   error: unknown;
   dismissed: unknown;
   failed: unknown;

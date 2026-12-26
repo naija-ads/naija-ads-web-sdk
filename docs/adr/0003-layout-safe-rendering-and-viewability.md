@@ -12,7 +12,7 @@
 3. Banner placement layout is explicit: `anchored` strips and `inline` rectangles never share a size list. The SDK sends current slot width and a height ceiling, re-requests on material resize/orientation change, and renders the server's logical size without cropping. Static 2x/3x assets render at logical CSS dimensions.
 4. Full-screen hosts use dynamic viewport units, `object-fit: contain`, safe-area controls, body scroll lock, inert background content, trapped focus and restored focus. Exit is always available; leaving rewarded early grants nothing.
 5. Paint error/timeout rejects with `creative_failed` and sends no impression. Click/media events await an accepted impression even when browser playback fires first. `expires_in` is checked before show.
-6. Banner refresh is disabled by default, at least 30 seconds when enabled, and accumulates only while ≥50% visible in a visible document. Sixty seconds is recommended.
+6. Banner auto-refresh is enabled by default at 60 seconds (Google AdMob/AdSense standard), at least 30 seconds when customized, `0` to explicitly opt out, and accumulates only while ≥50% visible in a visible document.
 7. A lightweight `IntersectionObserver` tracker sends bounded raw `viewability` observations. The backend applies thresholds and stores the verdict; the SDK never labels itself viewable.
 8. Test mode uses the same impression/click/media path without navigation or rewards, so a dashboard test verifies real integration plumbing.
 
