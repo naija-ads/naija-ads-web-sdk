@@ -1,10 +1,11 @@
 # naija-ads-web-sdk
 
-Canonical web SDK for **Naija Ads**: banner, interstitial, rewarded and audio ads for web games/apps.
+Canonical web SDK for **Naija Ads**: banner, interstitial, rewarded, audio/song, and structured native ads for web games/apps.
 
-- Zero runtime dependencies; strict TypeScript; ESM + browser IIFE.
-- Closed Shadow DOM, visible sponsorship labels, keyboard controls and safe-area-aware full-screen UI.
-- Server-owned selection/reward logic; paint attestation and ordered, idempotent events.
+- Zero runtime dependencies; strict TypeScript; ESM (`naija-ads-web-sdk` + headless `naija-ads-web-sdk/core`) + browser IIFE.
+- Closed Shadow DOM, `AdTheme` design tokens (WCAG AA contrast guardrails), visible sponsorship labels, keyboard controls, and safe-area-aware full-screen UI.
+- Server-owned selection/reward logic; paint attestation, 60s default visible-only banner auto-refresh with zero-flicker swap, `showCustom()` for WebGL/Canvas, and ordered, idempotent events.
+- Includes protocol conformance suite (`conformance/`), framework examples (`examples/`), zero-dep MCP DX server (`mcp/` — tools, resources, and guided prompts), and agent skill (`skills/naija-ads-sdk/`).
 - Test mode uses the same event path and never bills or earns.
 
 Build rules: [`AGENTS.md`](./AGENTS.md) · Decisions: [`docs/adr/`](./docs/adr/)
@@ -32,8 +33,8 @@ import { initialize, isNaijaAdsError } from 'naija-ads-web-sdk';
 
 const ads = initialize({
   appId: 'YOUR_APP_ID',
-  // baseUrl is optional — defaults temporarily to https://naija-ads-api.fly.dev
-  // until the custom domain is live. Pass STAGING_BASE_URL for staging.
+  // baseUrl is optional — defaults to https://naija-ads-api.pxxlspace.cv
+  // Pass STAGING_BASE_URL (https://naija-ads-api-staging.pxxlspace.cv) for staging.
   mode: 'test', // safe default; live requires approved inventory
   debug: false, // set true to log request/fill/event lifecycle to console.debug
 });
@@ -53,7 +54,7 @@ try {
   const banner = await ads.loadBanner('PLACEMENT_ID', {
     container: document.getElementById('footer-ad')!,
     layout: 'anchored',
-    refreshIntervalMs: 60_000, // optional; visible time only, minimum 30s
+    refreshIntervalMs: 60_000, // default (60s visible-only); pass 0 to disable, min 30s
   });
   banner.on('impression', ({ impressionId }) => console.log('attested', impressionId));
   banner.on('error', console.warn);
@@ -132,6 +133,7 @@ npm pack --dry-run
 
 | SDK | Backend | Notes |
 | --- | --- | --- |
+| 0.4 / current (`main`) | OpenAPI 0.5.x / ADRs 0022–0027 | 5 formats (incl. native & 60s song ads), `250x250`/`300x300` squares, `AdTheme`, headless `/core`, 60s default refresh + `showCustom()`, MCP DX server with prompts |
 | 0.3.x | OpenAPI 0.5.x / ADR 0022 | canonical four-format renderer, layout-safe sizing, high-DPI, viewability |
 | 0.2.x | pre-ADR-0022 | superseded pilot; do not deploy alongside the retired backend SDK |
 
