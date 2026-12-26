@@ -9,8 +9,8 @@
 The **web-first SDK** (backend ADR 0005) that game/app developers embed to monetize inventory:
 `NaijaAds.initialize` → `loadBanner / loadInterstitial / loadRewarded` → render → attest → report.
 
-Four MVP formats, banner first-class: **banner (fixed + adaptive), interstitial, rewarded, audio**
-(audio carries a required companion banner; completion is analytics-only — backend ADR 0019, this repo's [`docs/adr/0002`](./docs/adr/0002-audio-ads.md)).
+Five MVP formats, banner first-class: **banner (fixed + adaptive, incl. `250x250`/`300x300` squares), interstitial, rewarded, audio/song (60s/10MB, quartiles, ambient + ducking), and structured native**
+(audio carries a required companion banner; completion is analytics-only — backend ADRs 0019/0026, this repo's [`docs/adr/0002`](./docs/adr/0002-audio-ads.md); native — backend ADR 0027).
 
 ## 2. Tech rules (do not change without RFC)
 
@@ -29,7 +29,7 @@ Base URL is developer-provided. Two SDK endpoints (CORS `*`, no credentials, JSO
 | `POST /v1/ads/request` | `app_id, placement_id, ad_type, session_id, mode, context{slot_width_dp?, slot_height_dp?, device_type?}` | `{fill, test, reason?, impression_id?, banner_layout?, banner_size?, expires_in?, creative?, click_url?, render_token?}` |
 | `POST /v1/ads/events` | `event_id, event_type, impression_id, placement_id, session_id, mode, render_token?, client_ts?, visible_fraction_bps?, continuous_visible_ms?, audible?` | 202 `{accepted, duplicate, reward?}` |
 
-`event_type` ∈ `impression | click | video_started | video_completed | audio_started | audio_completed | viewability`.
+`event_type` ∈ `impression | click | video_started | video_completed | audio_started | audio_q1 | audio_q2 | audio_q3 | audio_completed | viewability`.
 Errors: `{"error": {"code", "message", ...}}` — codes mapped 1:1 into `NaijaAdsError.code`.
 Field renames or new endpoints = **cross-repo RFC + linked backend PR** (CONTRIBUTING.md §3).
 
@@ -50,19 +50,24 @@ Field renames or new endpoints = **cross-repo RFC + linked backend PR** (CONTRIB
 
 ```
 src/
-├── index.ts          # public API: initialize, load*, destroyAll, re-exports
+├── index.ts          # public API: initialize, createAds, load*, destroyAll, re-exports
+├── core.ts           # headless entry (`naija-ads-web-sdk/core`) with zero DOM deps
 ├── client.ts         # ApiClient: request/event POSTs, retries, error mapping
 ├── types.ts          # wire (snake_case, mirrors Go) + public (camelCase) types
 ├── errors.ts         # NaijaAdsError + per-code fix-it hints (R10)
-├── base.ts           # BaseAd: impression lifecycle, render token, click flow
+├── theme.ts          # AdTheme design tokens + WCAG AA contrast guardrails
+├── base.ts           # BaseAd: impression lifecycle, render token, click/refresh events
 ├── render.ts         # closed Shadow DOM, safe-area modal, strict paint, sizes
 ├── viewability.ts    # bounded raw geometry/duration observations (ADR 0018)
-├── banner.ts         # fixed + adaptive geometry, visible refresh ≥ 30s
+├── banner.ts         # fixed + adaptive geometry, 60s default visible refresh, zero-flicker swap, showCustom()
 ├── interstitial.ts   # full-screen image/video; video progress analytics-only
 ├── rewarded.ts       # gated player; server-decided outcome; test-mode simulator
-├── audio.ts          # inline card player; required companion banner; analytics-only
+├── audio.ts          # card + ambient song player, duck/unduck, quartiles, companion banner
+├── native.ts         # structured native/dynamic card/compact/tile renderer
 ├── session.ts        # per-page-session session_id (sessionStorage)
-└── uuid.ts           # event/session ids
+└── uuid.ts           # event/session ids (Web Crypto API)
+mcp/                  # zero-dep MCP DX server (tools, resources, guided prompts)
+conformance/          # protocol conformance server + test runner
 ```
 
 ## 6. TESTING — required, not optional

@@ -11,7 +11,7 @@ export const FORMAT_SPECS = {
     gif_floor_cpm_kobo: 54000,
     layouts: {
       anchored: ['320x50', '320x100', '468x60', '728x90', '970x90'],
-      inline: ['300x250', '336x280'],
+      inline: ['250x250', '300x250', '300x300', '336x280'],
     },
     media_rules: 'PNG/JPEG (1x, 2x, 3x up to 1 MB) or animated GIF (exact 1x up to 3 MB). Never mix anchored and inline sizes.',
     events: ['impression', 'click', 'viewability'],
@@ -27,8 +27,8 @@ export const FORMAT_SPECS = {
   },
   rewarded: {
     ad_type: 'rewarded',
-    floor_cpm_kobo: 150000,
-    floor_cpm_ngn: 1500,
+    floor_cpm_kobo: 160000,
+    floor_cpm_ngn: 1600,
     media_rules: 'MP4 H.264 Baseline + AAC video (<=30s, <=10 MB) with poster. Grant reward ONLY when server confirms reward.status === "confirmed".',
     events: ['impression', 'click', 'video_started', 'video_completed', 'viewability'],
     viewability: '>=50% visible for >=2000ms',
