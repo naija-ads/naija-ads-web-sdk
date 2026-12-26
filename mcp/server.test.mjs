@@ -76,6 +76,54 @@ test('lint_sdk_integration flags missing destroy, fast refresh, and unverified r
   assert.ok(rules.includes('hardcoded_live_mode'));
 });
 
+test('prompts/list exposes the integration and debug playbooks', async () => {
+  const res = await handleRpcRequest({ jsonrpc: '2.0', id: 8, method: 'prompts/list' });
+  const names = res.result.prompts.map((p) => p.name);
+  assert.deepEqual(names, ['integrate_naija_ads', 'debug_naija_ads_integration']);
+  const integrate = res.result.prompts.find((p) => p.name === 'integrate_naija_ads');
+  assert.ok(integrate.arguments.some((a) => a.name === 'framework'));
+});
+
+test('prompts/get integrate_naija_ads returns a format-specific, test-mode playbook', async () => {
+  const res = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 9,
+    method: 'prompts/get',
+    params: {
+      name: 'integrate_naija_ads',
+      arguments: { framework: 'vue', format: 'rewarded', app_id: 'app_demo', placement_id: 'plc_coins' },
+    },
+  });
+  const text = res.result.messages[0].content.text;
+  assert.ok(text.includes('rewarded'));
+  assert.ok(text.includes('plc_coins'));
+  assert.ok(text.includes('/v1/rewards/verify')); // reward must be server-verified
+  assert.ok(text.includes('generate_sdk_integration')); // orchestrates the DX tools
+  assert.ok(text.includes('mode: "test"'));
+});
+
+test('prompts/get debug playbook maps a specific error code', async () => {
+  const res = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 10,
+    method: 'prompts/get',
+    params: { name: 'debug_naija_ads_integration', arguments: { error_code: 'out_of_order' } },
+  });
+  const text = res.result.messages[0].content.text;
+  assert.ok(text.includes('out_of_order'));
+  assert.ok(text.includes('lint_sdk_integration'));
+});
+
+test('prompts/get rejects an unknown prompt name', async () => {
+  const res = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 11,
+    method: 'prompts/get',
+    params: { name: 'nope' },
+  });
+  assert.equal(res.error.code, -32602);
+});
+
 test('test_ad_request always forces mode="test"', async () => {
   let sentBody = null;
   const fakeFetch = async (_url, init) => {
