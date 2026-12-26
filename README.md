@@ -71,7 +71,7 @@ The server chooses the widest allowed logical size that fits current slot width/
 | Layout | Intended position | Logical sizes |
 | --- | --- | --- |
 | `anchored` | top/bottom strip | 320×50, 320×100, 468×60, 728×90, 970×90 |
-| `inline` | scrollable content rectangle | 300×250, 336×280 |
+| `inline` | scrollable content square / rectangle | 250×250, 300×250, 300×300, 336×280 |
 
 The groups never mix: a 300×250 rectangle cannot unexpectedly replace a footer strip. If no size fits, loading rejects with `code: "no_fill"` and `reason: "no_size_fits"`.
 
