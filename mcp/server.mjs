@@ -6,6 +6,7 @@
  * Exposes:
  *  - Resources: SDK_DESIGN.md, COMMUNITY_SDKS.md, canonical format specs JSON
  *  - Tools: get_format_specs, generate_sdk_integration, lint_sdk_integration, test_ad_request
+ *  - Prompts: integrate_naija_ads, debug_naija_ads_integration (guided playbooks)
  *
  * Security boundary: strictly read-only / test-mode DX tools. Never touches
  * advertiser wallets, ledgers, payouts, or live money mutations.
@@ -14,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { FORMAT_SPECS, generateIntegrationSnippet, lintIntegrationCode } from './specs.mjs';
+import { FORMAT_SPECS, PROMPTS, buildPrompt, generateIntegrationSnippet, lintIntegrationCode } from './specs.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
@@ -118,7 +119,7 @@ export async function handleRpcRequest(msg, fetchImpl = globalThis.fetch) {
       id,
       result: {
         protocolVersion: PROTOCOL_VERSION,
-        capabilities: { tools: {}, resources: {} },
+        capabilities: { tools: {}, resources: {}, prompts: {} },
         serverInfo: SERVER_INFO,
       },
     };
@@ -134,6 +135,18 @@ export async function handleRpcRequest(msg, fetchImpl = globalThis.fetch) {
 
   if (method === 'resources/list') {
     return { jsonrpc: '2.0', id, result: { resources: RESOURCES } };
+  }
+
+  if (method === 'prompts/list') {
+    return { jsonrpc: '2.0', id, result: { prompts: PROMPTS } };
+  }
+
+  if (method === 'prompts/get') {
+    const prompt = buildPrompt(params?.name, params?.arguments ?? {});
+    if (!prompt) {
+      return { jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown prompt: ${params?.name}` } };
+    }
+    return { jsonrpc: '2.0', id, result: prompt };
   }
 
   if (method === 'resources/read') {

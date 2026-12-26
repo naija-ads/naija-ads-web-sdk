@@ -253,3 +253,125 @@ export function lintIntegrationCode(code) {
 
   return findings;
 }
+
+// ---------------------------------------------------------------------------
+// MCP Prompts — guided integration playbooks.
+//
+// Prompts are the third MCP primitive (alongside tools and resources). They
+// surface in the developer's agent/client as reusable, parameterized workflows
+// (typically slash-commands) that orchestrate the DX tools above into an
+// end-to-end "integrate the SDK for me" experience. The text is deliberately
+// imperative and invariant-first so the calling agent produces compliant code
+// on the first pass instead of discovering the rules by trial and error.
+// ---------------------------------------------------------------------------
+
+const FRAMEWORK_ENUM = ['react', 'nextjs', 'vue', 'vanilla'];
+const FORMAT_ENUM = ['banner', 'interstitial', 'rewarded', 'audio', 'native'];
+
+export const PROMPTS = [
+  {
+    name: 'integrate_naija_ads',
+    description:
+      'End-to-end playbook for an AI coding agent to add a Naija Ads format to an existing app: install, initialize, scaffold, lint, and test — without violating any SDK invariant.',
+    arguments: [
+      { name: 'framework', description: `Target framework: ${FRAMEWORK_ENUM.join(', ')}.`, required: false },
+      { name: 'format', description: `Ad format to integrate: ${FORMAT_ENUM.join(', ')}.`, required: false },
+      { name: 'app_id', description: 'Public APP_ID from the Naija Ads dashboard (e.g. app_...). Never a secret.', required: false },
+      { name: 'placement_id', description: 'Public placement ID for this slot (e.g. plc_...).', required: false },
+    ],
+  },
+  {
+    name: 'debug_naija_ads_integration',
+    description:
+      'Diagnose a broken or silent Naija Ads integration from a symptom or NaijaAdsError code, using the error taxonomy and the lint/test DX tools.',
+    arguments: [
+      { name: 'symptom', description: 'What you observe (e.g. "banner never appears", "reward never granted").', required: false },
+      { name: 'error_code', description: 'NaijaAdsError.code if one surfaced (e.g. no_fill, invalid_render_token, out_of_order).', required: false },
+    ],
+  },
+];
+
+function pick(value, allowed, fallback) {
+  return allowed.includes(value) ? value : fallback;
+}
+
+/**
+ * Builds the messages for a prompts/get call. Returns { description, messages }
+ * or null for an unknown prompt name. Arguments are optional; sensible,
+ * test-mode-safe defaults keep the generated plan compliant even when the
+ * caller supplies nothing.
+ */
+export function buildPrompt(name, args = {}) {
+  if (name === 'integrate_naija_ads') {
+    const framework = pick(args.framework, FRAMEWORK_ENUM, 'react');
+    const format = pick(args.format, FORMAT_ENUM, 'banner');
+    const appId = typeof args.app_id === 'string' && args.app_id ? args.app_id : 'app_YOUR_APP_ID';
+    const placementId =
+      typeof args.placement_id === 'string' && args.placement_id ? args.placement_id : 'plc_YOUR_PLACEMENT_ID';
+    const spec = FORMAT_SPECS[format];
+    const rewardStep =
+      format === 'rewarded'
+        ? '\n6. **Server-verify the reward.** The browser can NEVER grant a reward. On `outcome.status === "confirmed"`, send `outcome.rewardToken` to YOUR game server, which calls `POST /v1/rewards/verify` (Bearer SDK secret, server-to-server) before crediting the player. Early dismissal grants nothing (AGENTS.md §4.7).'
+        : '';
+    const companionStep =
+      format === 'audio'
+        ? '\n6. **Render the companion banner.** Audio carries a required companion banner; `audio_started`/`audio_completed` are analytics-only (no reward, no money). Pause before the end claims no completion.'
+        : '';
+
+    const text = `You are integrating the **naija-ads-web-sdk** (${format} format, ${framework}) into an existing app.
+Follow these steps in order and do not skip the invariants — a PR that violates them is rejected.
+
+**Non-negotiable invariants (AGENTS.md §4):**
+- Server decides everything: no client pricing, auction, targeting, or reward logic.
+- \`APP_ID\` and \`placement_id\` are the only identifiers and are PUBLIC — never put an SDK secret in browser code, the bundle, or committed config.
+- Impression is attested only after the creative paints; errors/timeouts send no impression.
+- Events are ordered (impression before click/media) and retried with the SAME \`event_id\`.
+- Open the server-issued \`click_url\` exactly — never build, wrap, or redirect it.
+- Default to \`mode: "test"\`; it runs the identical flow but never bills or earns.
+
+**Steps:**
+1. **Install:** \`npm install naija-ads-web-sdk\` (zero runtime deps; ESM + IIFE builds).
+2. **Confirm the format rules** by calling the \`get_format_specs\` tool with \`format: "${format}"\`. Current floor: ₦${spec.floor_cpm_ngn}/CPM. Viewability: ${spec.viewability}.
+3. **Scaffold the code** by calling the \`generate_sdk_integration\` tool with \`{ framework: "${framework}", format: "${format}", app_id: "${appId}", placement_id: "${placementId}", mode: "test" }\`, then adapt the returned snippet to the app's component/scene structure.
+4. **Wire cleanup:** call \`ad.destroy()\` / \`ads.destroyAll()\` on unmount or scene exit so timers, observers, and overlays are released.
+5. **Lint before committing:** pass your final code to the \`lint_sdk_integration\` tool and resolve every \`error\`-severity finding.${rewardStep}${companionStep}
+${format === 'rewarded' || format === 'audio' ? '7' : '6'}. **Verify wiring live:** call the \`test_ad_request\` tool with \`{ app_id: "${appId}", placement_id: "${placementId}", ad_type: "${format}" }\` (forced \`mode: "test"\`) and confirm a \`fill\`/\`no_fill\` response — a clear \`no_fill\` reason means the pipe works; an error code means the app/placement is misconfigured.
+${format === 'rewarded' || format === 'audio' ? '8' : '7'}. **Handle no-fill gracefully:** catch \`NaijaAdsError\` with \`code === "no_fill"\` and keep the slot clean rather than showing a broken box.
+
+For the full wire protocol, theming guardrails, and error taxonomy, read the \`naija-ads://sdk-design\` resource.`;
+
+    return {
+      description: `Integrate the ${format} format with ${framework} (test mode).`,
+      messages: [{ role: 'user', content: { type: 'text', text } }],
+    };
+  }
+
+  if (name === 'debug_naija_ads_integration') {
+    const symptom = typeof args.symptom === 'string' && args.symptom ? args.symptom : '(not specified)';
+    const errorCode = typeof args.error_code === 'string' && args.error_code ? args.error_code : '(none surfaced)';
+    const text = `Diagnose this Naija Ads integration problem.
+
+- Symptom: ${symptom}
+- NaijaAdsError.code: ${errorCode}
+
+Work the error taxonomy before guessing:
+- \`no_fill\` — NOT an error; no campaign matched. Confirm the \`reason\`; keep the slot clean. Expected often in \`test\`/low inventory.
+- \`unknown_placement\` / \`format_mismatch\` — \`app_id\`/\`placement_id\` wrong, or \`ad_type\` ≠ how the placement was created. Verify against the dashboard.
+- \`invalid_render_token\` / \`unknown_impression\` — the rendered creative wasn't the served one, or the ad expired (~10 min). Load a fresh ad and render exactly what the server returned.
+- \`out_of_order\` — a click/media event fired before the impression was accepted. Wait for the \`"impression"\` event first.
+- \`duplicate_impression\` — a single-use render token was replayed. Load a fresh ad instead of re-showing.
+- \`click_too_fast\` — click landed faster than a human could; genuine clicks after a short delay are fine.
+- \`rate_limited\` — respect \`retryAfterMs\` from the Retry-After header before retrying.
+- \`network\` / \`retry\` / \`temporarily_unavailable\` — transient; retry with the SAME \`event_id\`.
+- Silent / nothing paints — a failed media decode sends no impression by design (fail-closed). Check the console with \`debug: true\` in the config.
+
+Then: (1) call \`lint_sdk_integration\` on the integration code to catch structural mistakes, and (2) call \`test_ad_request\` with the app/placement/format to confirm the request pipe independently of rendering. Reference the \`naija-ads://sdk-design\` resource for the full error list.`;
+
+    return {
+      description: 'Diagnose a Naija Ads integration issue from a symptom or error code.',
+      messages: [{ role: 'user', content: { type: 'text', text } }],
+    };
+  }
+
+  return null;
+}
