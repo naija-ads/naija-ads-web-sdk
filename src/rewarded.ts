@@ -1,16 +1,17 @@
 /**
  * Rewarded video (ADR 0010, ADR 0028):
- *  - Blurred ambient backdrop + YouTube/AdMob-style bottom Companion Bar during playback.
- *  - Close/cancel button is disabled during the first 50% of video duration.
- *  - At 50% watched (server-authoritative `reward_after_ms`), sends `video_completed`,
- *    confirms the reward server-side, unlocks Claim Reward / Close, and displays
- *    a polished post-video End Card with CTA + Continue.
+ *  - Full-screen overlay (default) OR Native Inline (`presentation: 'inline'` or passing a `container`).
+ *  - Customizable HUD, companion bar, and End Card positioning via `ui?: VideoUILayout`.
+ *  - Sound plays automatically ON (no mute toggle); close/cancel stays disabled during
+ *    the first 50% of duration, unlocking server-verified Claim + End Card at 50%.
  */
 import type { AdDeps } from './base';
 import { BaseAd } from './base';
 import { isNaijaAdsError, NaijaAdsError } from './errors';
+import type { VideoAssetSnapshot } from './interstitial';
 import { activateModal, createSurface, el, waitForPaint } from './render';
 import type { AdTheme } from './theme';
+import type { VideoUILayout } from './types';
 import { appendAmbientBackdrop, buildCompanionBar, buildEndCard, resolveVideoCardCopy } from './videoCard';
 
 export interface RewardOutcome {
@@ -23,12 +24,16 @@ export interface RewardOutcome {
 }
 
 export interface RewardedOptions {
+  /** Optional container element: renders natively inline inside your UI when provided or when `ui.presentation === 'inline'`. */
+  container?: HTMLElement;
   /** Test-mode simulated watch duration. Default 6000 ms. */
   testVideoDurationMs?: number;
   /** Show the post-video End Card after reward confirmation / completion. Default true. */
   showEndCard?: boolean;
-  /** Optional theme tokens applied to the End Card & CTA accent. */
+  /** Optional theme tokens applied to native inline surfaces, End Card, and CTA accent. */
   theme?: AdTheme;
+  /** Native UI presentation & element positioning (HUD, companion bar, End Card, inline layout). */
+  ui?: VideoUILayout;
 }
 
 const DEFAULT_TEST_DURATION_MS = 6_000;
@@ -46,6 +51,8 @@ export class RewardedAd extends BaseAd {
   private readonly testVideoDurationMs: number;
   private readonly showEndCard: boolean;
   private readonly theme?: AdTheme;
+  private readonly defaultContainer?: HTMLElement;
+  private readonly ui: VideoUILayout;
   private startedSent = false;
   private completionRequested = false;
   private rewardDecision: RewardOutcome | null = null;
@@ -59,6 +66,25 @@ export class RewardedAd extends BaseAd {
     this.testVideoDurationMs = Math.min(MAX_TEST_DURATION_MS, Math.max(MIN_TEST_DURATION_MS, requested));
     this.showEndCard = options.showEndCard !== false;
     this.theme = options.theme;
+    this.defaultContainer = options.container;
+    this.ui = options.ui ?? {};
+  }
+
+  /** Read-only snapshot of the served rewarded video & companion offer metadata. */
+  get assets(): VideoAssetSnapshot {
+    const copy = resolveVideoCardCopy(this.creative, this.test, 'rewarded');
+    return {
+      brandName: copy?.brandName ?? 'Sponsored',
+      headline: copy?.headline ?? 'Sponsored',
+      about: copy?.about ?? '',
+      ctaLabel: copy?.ctaLabel ?? 'Visit',
+      mediaUrl: this.creative?.url,
+      posterUrl: this.creative?.posterUrl,
+      iconUrl: this.creative?.iconUrl,
+      durationMs: this.creative?.durationMs,
+      clickUrl: this.clickUrl,
+      test: this.test,
+    };
   }
 
   /** Returns true when this preloaded ad is fresh and ready to call show() immediately. */
@@ -68,7 +94,7 @@ export class RewardedAd extends BaseAd {
     return true;
   }
 
-  show(): Promise<RewardOutcome> {
+  show(container?: HTMLElement): Promise<RewardOutcome> {
     if (this.pending) return this.pending;
     if (this.destroyed) {
       return Promise.reject(new NaijaAdsError('destroyed', 'This rewarded ad was destroyed. Load a new one.'));
@@ -78,8 +104,9 @@ export class RewardedAd extends BaseAd {
     } catch (err) {
       return Promise.reject(err);
     }
+    const target = container ?? this.defaultContainer;
     this.pending = new Promise((resolve) => { this.resolveShow = resolve; });
-    void this.doShow().catch((err: unknown) => {
+    void this.doShow(target).catch((err: unknown) => {
       if (!this.resolveShow) return;
       this.emit('error', err);
       this.finish({
@@ -107,7 +134,20 @@ export class RewardedAd extends BaseAd {
     return Math.max(1_000, Math.ceil(dur / 2));
   }
 
-  private async doShow(): Promise<void> {
+  private async doShow(inlineContainer?: HTMLElement): Promise<void> {
+    const ui = this.ui;
+    const isInline = ui.presentation === 'inline' || Boolean(inlineContainer);
+    if (isInline && !inlineContainer) {
+      throw new NaijaAdsError(
+        'invalid_config',
+        'Inline rewarded presentation requires a container element (pass container to loadRewarded() or show(container)).',
+      );
+    }
+    if (isInline && inlineContainer) {
+      await this.doShowInline(inlineContainer, ui);
+      return;
+    }
+
     const surface = createSurface('overlay', 'rewarded', this.theme);
     const overlay = el('div', 'naija-overlay');
     overlay.setAttribute('role', 'dialog');
@@ -116,8 +156,12 @@ export class RewardedAd extends BaseAd {
 
     appendAmbientBackdrop(overlay, this.creative?.posterUrl);
 
-    // Top HUD: Sponsored pill + live reward countdown/claim pill | Close (disabled until 50%)
-    const hud = el('div', 'naija-hud-top');
+    const hudCls = [
+      'naija-hud-top',
+      ui.hudPosition === 'bottom' ? 'naija-hud-bottom' : '',
+      ui.hudAlign === 'left' ? 'naija-hud-left' : ui.hudAlign === 'right' ? 'naija-hud-right' : '',
+    ].filter(Boolean).join(' ');
+    const hud = el('div', hudCls);
     const leftGroup = el('div', 'naija-hud-group');
     const rightGroup = el('div', 'naija-hud-group');
 
@@ -147,12 +191,14 @@ export class RewardedAd extends BaseAd {
     const progressFill = el('div', 'naija-progress-thin-fill');
     progressThin.appendChild(progressFill);
 
+    const companionPos = ui.companionPosition ?? 'bottom';
     const cardCopy = resolveVideoCardCopy(this.creative, this.test, 'rewarded');
-    const companionBar = cardCopy
-      ? buildCompanionBar(cardCopy, Boolean(this.test || this.clickUrl), () => this.handleClick())
-      : null;
+    const companionBar =
+      companionPos !== 'hidden' && cardCopy
+        ? buildCompanionBar(cardCopy, Boolean(this.test || this.clickUrl), () => this.handleClick(), companionPos)
+        : null;
 
-    const shell = el('div', companionBar ? 'naija-media-shell naija-media-shell-has-bar' : 'naija-media-shell');
+    const shell = el('div', companionBar && companionPos === 'bottom' ? 'naija-media-shell naija-media-shell-has-bar' : 'naija-media-shell');
 
     const openEndCard = (): void => {
       if (this.destroyed || this.endCardVisible) return;
@@ -183,6 +229,7 @@ export class RewardedAd extends BaseAd {
         badgeText: this.test ? 'Test ad' : 'Sponsored',
         doneLabel: decision?.status === 'confirmed' ? 'Claim & continue' : 'Continue',
         canClick: Boolean(this.test || this.clickUrl),
+        position: ui.endCardPosition ?? 'center',
         onCtaClick: () => this.handleClick(),
         onDone: () => this.finish(decision ?? { status: 'dismissed', impressionId: this.impressionId, test: this.test }),
       });
@@ -215,8 +262,10 @@ export class RewardedAd extends BaseAd {
     rightGroup.appendChild(close);
     hud.append(leftGroup, rightGroup);
     shell.appendChild(content);
-    overlay.append(hud, shell);
-    if (companionBar) overlay.appendChild(companionBar);
+    overlay.appendChild(hud);
+    if (companionBar && companionPos === 'top') overlay.appendChild(companionBar);
+    overlay.appendChild(shell);
+    if (companionBar && companionPos !== 'top') overlay.appendChild(companionBar);
     overlay.appendChild(progressThin);
 
     surface.root.appendChild(overlay);
@@ -227,6 +276,160 @@ export class RewardedAd extends BaseAd {
       this.finish(this.rewardDecision ?? { status: 'dismissed', impressionId: this.impressionId, test: this.test });
     });
     if (this.video) this.tryPlay(overlay, this.video, close);
+
+    try {
+      await waitForPaint(paintTarget);
+      await this.sendImpression();
+      this.startViewability(
+        surface.host,
+        'video',
+        this.test ? () => this.timer !== null : () => Boolean(this.video && !this.video.paused && !this.video.ended),
+        this.test ? () => false : () => Boolean(this.video && !this.video.muted && this.video.volume > 0),
+      );
+      if (this.test) this.runTestPlayback();
+    } catch (err) {
+      if (this.resolveShow) {
+        this.emit('error', err);
+        this.finish({
+          status: 'rejected', reason: isNaijaAdsError(err) ? err.code : 'creative_failed',
+          impressionId: this.impressionId, test: this.test,
+        });
+      }
+    }
+  }
+
+  /** Native Inline rewarded card rendered inside the developer's own container. */
+  private async doShowInline(container: HTMLElement, ui: VideoUILayout): Promise<void> {
+    const surface = createSurface('inline', 'rewarded', this.theme);
+    const layout = ui.inlineLayout ?? 'card';
+    const rootCls = [
+      'naija-video-inline',
+      layout === 'overlay' ? 'naija-video-inline-overlay' : '',
+      layout === 'split' ? 'naija-video-inline-split' : '',
+      layout === 'compact' ? 'naija-video-inline-compact' : '',
+    ].filter(Boolean).join(' ');
+    const card = el('article', rootCls);
+    card.setAttribute('aria-label', this.test ? 'Test inline rewarded video' : 'Rewarded video ad');
+
+    const cardCopy = resolveVideoCardCopy(this.creative, this.test, 'rewarded');
+    const stage = el('div', 'naija-video-inline-stage');
+    stage.style.aspectRatio = ui.aspectRatio ?? '16/9';
+
+    const progressThin = el('div', 'naija-progress-thin');
+    const progressFill = el('div', 'naija-progress-thin-fill');
+    progressThin.appendChild(progressFill);
+
+    const rewardMs = this.targetRewardMs();
+    const rewardPill = el('button', 'naija-video-inline-close');
+    rewardPill.type = 'button';
+    rewardPill.disabled = true;
+    rewardPill.textContent = `Reward in ${Math.max(1, Math.ceil(rewardMs / 1000))}s`;
+
+    const closeBtn = el('button', 'naija-video-inline-close');
+    closeBtn.type = 'button';
+    closeBtn.disabled = true;
+    closeBtn.setAttribute('aria-disabled', 'true');
+    closeBtn.textContent = 'Claim & continue';
+    closeBtn.addEventListener('click', () => {
+      if (!this.canDismiss) return;
+      this.finish(this.rewardDecision ?? { status: 'dismissed', impressionId: this.impressionId, test: this.test });
+    });
+
+    const onEnd = (): void => {
+      this.canDismiss = true;
+      closeBtn.disabled = false;
+      closeBtn.removeAttribute('aria-disabled');
+      this.video?.pause();
+      if (this.timer !== null) {
+        clearInterval(this.timer);
+        this.timer = null;
+      }
+      rewardPill.textContent = this.rewardDecision?.status === 'confirmed' ? 'Reward earned ✓' : 'Finished';
+    };
+
+    const onHalfway = (outcome: RewardOutcome): void => {
+      this.rewardDecision = outcome;
+      this.canDismiss = true;
+      closeBtn.disabled = false;
+      closeBtn.removeAttribute('aria-disabled');
+      if (outcome.status === 'confirmed') {
+        rewardPill.className = 'naija-native-cta';
+        rewardPill.disabled = false;
+        rewardPill.textContent = 'Claim reward ✓';
+        rewardPill.onclick = () => this.finish(outcome);
+      } else {
+        rewardPill.textContent = 'Reward unavailable';
+      }
+    };
+
+    const { content, paintTarget } = this.test
+      ? this.buildTestPlayer(rewardPill, progressFill, onHalfway, onEnd)
+      : this.buildVideo(rewardPill, progressFill, closeBtn, onHalfway, onEnd);
+
+    stage.append(content, progressThin);
+
+    const badge = el('span', 'naija-badge-inline');
+    badge.textContent = this.test ? 'Test ad' : 'Sponsored';
+
+    if (layout === 'overlay') {
+      const hud = el('div', ui.hudPosition === 'bottom' ? 'naija-hud-top naija-hud-bottom' : 'naija-hud-top');
+      const left = el('div', 'naija-hud-group');
+      const right = el('div', 'naija-hud-group');
+      left.append(badge, rewardPill);
+      right.appendChild(closeBtn);
+      hud.append(left, right);
+      stage.appendChild(hud);
+      if (cardCopy && ui.companionPosition !== 'hidden') {
+        stage.appendChild(
+          buildCompanionBar(cardCopy, Boolean(this.test || this.clickUrl), () => this.handleClick(), ui.companionPosition ?? 'bottom'),
+        );
+      }
+      card.appendChild(stage);
+    } else {
+      const body = el('div', 'naija-video-inline-body');
+      const head = el('div', 'naija-video-inline-head');
+      const brand = el('div', 'naija-native-brand');
+      if (cardCopy?.iconUrl) {
+        const icon = document.createElement('img');
+        icon.className = 'naija-native-icon';
+        icon.src = cardCopy.iconUrl;
+        icon.alt = '';
+        icon.referrerPolicy = 'no-referrer';
+        brand.appendChild(icon);
+      }
+      const brandName = el('span', 'naija-native-brand-name');
+      brandName.textContent = cardCopy?.brandName ?? 'Sponsored';
+      brand.appendChild(brandName);
+      head.append(brand, badge);
+
+      const title = el('h3', 'naija-native-title');
+      title.textContent = cardCopy?.headline ?? 'Sponsored offer';
+      const about = el('p', 'naija-native-body');
+      about.textContent = cardCopy?.about ?? '';
+
+      const actions = el('div', 'naija-video-inline-actions');
+      actions.appendChild(rewardPill);
+      if (this.test || this.clickUrl) {
+        const cta = el('button', 'naija-video-inline-close');
+        cta.type = 'button';
+        cta.textContent = `${cardCopy?.ctaLabel ?? 'Visit'} ↗`;
+        cta.addEventListener('click', () => this.handleClick());
+        actions.appendChild(cta);
+      }
+
+      if (layout === 'card') {
+        body.append(title, about, actions);
+        card.append(head, stage, body);
+      } else {
+        body.append(head, title, ...(layout === 'compact' ? [] : [about]), actions);
+        card.append(stage, body);
+      }
+    }
+
+    surface.root.appendChild(card);
+    container.appendChild(surface.host);
+    this.host = surface.host;
+    if (this.video) this.tryPlay(stage, this.video, closeBtn);
 
     try {
       await waitForPaint(paintTarget);
@@ -339,7 +542,6 @@ export class RewardedAd extends BaseAd {
     };
 
     video.addEventListener('playing', () => {
-      // Once playing, enforce the disabled cancel button until 50% threshold (ADR 0028).
       if (!this.rewardDecision) {
         this.canDismiss = false;
         close.disabled = true;
@@ -391,16 +593,15 @@ export class RewardedAd extends BaseAd {
     return { content: video, paintTarget: video };
   }
 
-  private tryPlay(overlay: HTMLElement, video: HTMLVideoElement, close: HTMLButtonElement): void {
+  private tryPlay(hostEl: HTMLElement, video: HTMLVideoElement, close: HTMLButtonElement): void {
     const played = video.play() as Promise<void> | undefined;
     if (played && typeof played.catch === 'function') {
-      played.catch(() => this.addPlayButton(overlay, video, close));
+      played.catch(() => this.addPlayButton(hostEl, video, close));
     }
   }
 
-  private addPlayButton(overlay: HTMLElement, video: HTMLVideoElement, close: HTMLButtonElement): void {
-    if (!this.resolveShow || overlay.querySelector('.naija-play')) return;
-    // Allow dismissing only while playback hasn't started because browser blocked autoplay.
+  private addPlayButton(hostEl: HTMLElement, video: HTMLVideoElement, close: HTMLButtonElement): void {
+    if (!this.resolveShow || hostEl.querySelector('.naija-play')) return;
     this.canDismiss = true;
     close.disabled = false;
     close.removeAttribute('aria-disabled');
@@ -412,7 +613,7 @@ export class RewardedAd extends BaseAd {
       video.volume = 1;
       void video.play().then(() => play.remove()).catch(() => {});
     });
-    overlay.appendChild(play);
+    hostEl.appendChild(play);
     play.focus();
   }
 

@@ -26,7 +26,7 @@ export interface NativeAssetSnapshot extends NativeAssets {
 const TEST_NATIVE: NativeAssets = {
   headline: 'Match your app’s look with Naija Ads Native',
   body: 'Structured copy, brand visual, and your own design tokens — with built-in attribution and viewability.',
-  ctaLabel: 'Learn more',
+  ctaLabel: 'Visit',
   brandName: 'Naija Ads',
 };
 
@@ -55,7 +55,7 @@ export class NativeAd extends BaseAd {
     return {
       headline: n?.headline ?? '',
       body: n?.body ?? '',
-      ctaLabel: n?.ctaLabel ?? 'Learn more',
+      ctaLabel: n?.ctaLabel ?? 'Visit',
       brandName: n?.brandName ?? 'Sponsored',
       imageUrl: this.creative?.url,
       iconUrl: this.creative?.iconUrl,

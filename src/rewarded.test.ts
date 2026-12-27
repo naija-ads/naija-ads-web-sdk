@@ -205,4 +205,73 @@ describe('RewardedAd', () => {
     const outcome = await pending;
     expect(outcome).toMatchObject({ status: 'rejected', reason: 'video_error' });
   });
+
+  it('supports inline native rewarded video inside a container with 50% unlock', async () => {
+    stubFetch(LIVE_FILL, {
+      accepted: true, duplicate: false,
+      reward: { status: 'confirmed', reward_token: 'inline_tok', impression_id: 'imp_9' },
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+
+    const ad = await getInitialized().loadRewarded('pl_rew', {
+      container: slot,
+      theme: { mode: 'light', accentColor: '#008751' },
+      ui: { presentation: 'inline', inlineLayout: 'card' },
+    });
+    expect(ad.assets.brandName).toBe('KoloPay');
+
+    const pending = ad.show();
+    await flush();
+
+    const host = slot.querySelector<HTMLElement>('[data-naija-ads="rewarded"]');
+    expect(host?.dataset.display).toBe('inline');
+    const root = getRenderRootForTests(host!)!;
+    expect(root.querySelector('.naija-video-inline')).toBeTruthy();
+
+    const video = root.querySelector('video') as HTMLVideoElement;
+    Object.defineProperty(video, 'duration', { value: 30, configurable: true });
+    Object.defineProperty(video, 'currentTime', { value: 15, writable: true, configurable: true });
+    video.dispatchEvent(new Event('loadeddata'));
+    await flush();
+    video.dispatchEvent(new Event('playing'));
+    video.dispatchEvent(new Event('timeupdate'));
+
+    await until(() => Boolean(root.querySelector<HTMLButtonElement>('.naija-native-cta')));
+    const claimBtn = root.querySelector<HTMLButtonElement>('.naija-native-cta')!;
+    expect(claimBtn.textContent).toContain('Claim reward');
+    claimBtn.click();
+
+    const outcome = await pending;
+    expect(outcome).toEqual({ status: 'confirmed', rewardToken: 'inline_tok', impressionId: 'imp_9', test: false });
+  });
+
+  it('positions full-screen rewarded HUD and bottom-sheet End Card per ui options', async () => {
+    stubFetch(LIVE_FILL, {
+      accepted: true, duplicate: false,
+      reward: { status: 'confirmed', reward_token: 'sheet_tok', impression_id: 'imp_9' },
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+
+    const ad = await getInitialized().loadRewarded('pl_rew', {
+      ui: { hudPosition: 'bottom', companionPosition: 'top', endCardPosition: 'bottom-sheet' },
+    });
+    const pending = ad.show();
+    await flush();
+
+    const root = rewardedRoot();
+    expect(root.querySelector('.naija-hud-bottom')).toBeTruthy();
+    expect(root.querySelector('.naija-companion-top')).toBeTruthy();
+
+    const video = root.querySelector('video') as HTMLVideoElement;
+    video.dispatchEvent(new Event('loadeddata'));
+    video.dispatchEvent(new Event('ended'));
+    await until(() => Boolean(root.querySelector('.naija-endcard-bottom-sheet')));
+    root.querySelector<HTMLButtonElement>('.naija-endcard-done')!.click();
+
+    const outcome = await pending;
+    expect(outcome).toEqual({ status: 'confirmed', rewardToken: 'sheet_tok', impressionId: 'imp_9', test: false });
+  });
 });

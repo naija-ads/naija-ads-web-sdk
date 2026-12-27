@@ -28,7 +28,7 @@ import {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-const SERVER_INFO = { name: 'naija-ads-mcp', version: '0.2.0' };
+const SERVER_INFO = { name: 'naija-ads-mcp', version: '0.3.0' };
 const PROTOCOL_VERSION = '2024-11-05';
 
 const TOOLS = [
@@ -48,7 +48,7 @@ const TOOLS = [
   },
   {
     name: 'generate_sdk_integration',
-    description: 'Generate a compliant naija-ads-web-sdk v0.4 integration snippet for HTML (<naija-ad>), React, Next.js, Vue, or Vanilla JS/TS using ads.mount(), preload helpers, auto theme, and cleanup.',
+    description: 'Generate a compliant naija-ads-web-sdk v0.5 integration snippet for HTML (<naija-ad>), React, Next.js, Vue, or Vanilla JS/TS with native inline video layouts, viewport-docked audio positioning, ads.mount(), preload helpers, auto theme, and cleanup.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -58,7 +58,11 @@ const TOOLS = [
         placement_id: { type: 'string', description: 'Public placement ID (e.g. plc_...)' },
         mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
         theme_mode: { type: 'string', enum: ['auto', 'light', 'dark'], default: 'auto' },
-        ambient_audio: { type: 'boolean', description: 'Use compact ambient/in-game radio mode for audio ads.', default: false },
+        ambient_audio: { type: 'boolean', description: 'Shorthand for compact ambient audio mode.', default: false },
+        audio_layout: { type: 'string', enum: ['card', 'ambient', 'pill', 'strip', 'split'], description: 'Native audio UI layout preset.' },
+        audio_position: { type: 'string', enum: ['inline', 'top-bar', 'bottom-bar', 'top-left', 'top-right', 'bottom-left', 'bottom-right'], default: 'inline', description: 'Inline or viewport-docked audio position.' },
+        video_presentation: { type: 'string', enum: ['fullscreen', 'inline'], default: 'fullscreen', description: 'Render interstitial/rewarded video full-screen or natively inline in your layout.' },
+        video_layout: { type: 'string', enum: ['card', 'overlay', 'split', 'compact'], default: 'card', description: 'Inline native video layout when video_presentation="inline".' },
       },
       required: ['format'],
     },
@@ -224,6 +228,10 @@ export async function handleRpcRequest(msg, fetchImpl = globalThis.fetch) {
         mode: args.mode,
         themeMode: args.theme_mode,
         ambientAudio: args.ambient_audio,
+        audioLayout: args.audio_layout,
+        audioPosition: args.audio_position,
+        videoPresentation: args.video_presentation,
+        videoLayout: args.video_layout,
       });
       return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: snippet }] } };
     }
