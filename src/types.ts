@@ -8,7 +8,9 @@
 export type AdMode = 'test' | 'live';
 export type AdType = 'banner' | 'interstitial' | 'rewarded' | 'audio' | 'native';
 export type DeviceType = 'phone' | 'tablet' | 'desktop';
+export type ViewportOrientation = 'portrait' | 'landscape';
 export type BannerLayout = 'anchored' | 'inline';
+export type BannerScaling = 'fixed' | 'fluid';
 export type NativeLayout = 'card' | 'compact' | 'tile';
 export type AudioPlaybackMode = 'card' | 'ambient';
 
@@ -29,6 +31,7 @@ export interface AdRequestWire {
     slot_width_dp?: number;
     slot_height_dp?: number;
     device_type?: string;
+    orientation?: ViewportOrientation;
   };
 }
 
@@ -47,6 +50,13 @@ export interface NativeWire {
   brand_name: string;
 }
 
+export interface VideoCardWire {
+  brand_name?: string | null;
+  headline?: string | null;
+  body?: string | null;
+  cta_label?: string | null;
+}
+
 export interface CreativeWire {
   kind: string;
   mime_type: string;
@@ -61,6 +71,9 @@ export interface CreativeWire {
   pixel_ratio?: number;
   track?: TrackWire | null;
   native?: NativeWire | null;
+  video_card?: VideoCardWire | null;
+  skip_after_ms?: number | null;
+  reward_after_ms?: number | null;
 }
 
 export interface AdResponseWire {
@@ -71,6 +84,7 @@ export interface AdResponseWire {
   ad_type?: string;
   banner_size?: string | null;
   banner_layout?: string | null;
+  banner_scaling?: string | null;
   expires_in?: number;
   creative?: CreativeWire;
   click_url?: string | null;
@@ -126,6 +140,13 @@ export interface NativeAssets {
   brandName: string;
 }
 
+export interface VideoCard {
+  brandName?: string;
+  headline?: string;
+  body?: string;
+  ctaLabel?: string;
+}
+
 export interface Creative {
   kind: 'image' | 'gif' | 'video' | 'audio' | 'native' | string;
   mimeType: string;
@@ -140,6 +161,9 @@ export interface Creative {
   pixelRatio?: number;
   track?: TrackInfo;
   native?: NativeAssets;
+  videoCard?: VideoCard;
+  skipAfterMs?: number;
+  rewardAfterMs?: number;
 }
 
 export interface AdResponse {
@@ -150,6 +174,7 @@ export interface AdResponse {
   adType?: string;
   bannerSize?: string | null;
   bannerLayout?: BannerLayout | null;
+  bannerScaling?: BannerScaling;
   expiresIn?: number;
   creative?: Creative;
   clickUrl?: string | null;
@@ -182,6 +207,7 @@ export function mapAdResponse(wire: AdResponseWire): AdResponse {
       wire.banner_layout === 'anchored' || wire.banner_layout === 'inline'
         ? wire.banner_layout
         : null,
+    bannerScaling: wire.banner_scaling === 'fluid' ? 'fluid' : 'fixed',
     expiresIn: wire.expires_in,
     creative: wire.creative ? mapCreative(wire.creative) : undefined,
     clickUrl: wire.click_url ?? null,
@@ -219,6 +245,16 @@ function mapCreative(w: CreativeWire): Creative {
           brandName: w.native.brand_name,
         }
       : undefined,
+    videoCard: w.video_card
+      ? {
+          brandName: w.video_card.brand_name ?? undefined,
+          headline: w.video_card.headline ?? undefined,
+          body: w.video_card.body ?? undefined,
+          ctaLabel: w.video_card.cta_label ?? undefined,
+        }
+      : undefined,
+    skipAfterMs: typeof w.skip_after_ms === 'number' ? w.skip_after_ms : undefined,
+    rewardAfterMs: typeof w.reward_after_ms === 'number' ? w.reward_after_ms : undefined,
   };
 }
 

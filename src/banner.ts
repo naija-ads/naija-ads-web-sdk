@@ -317,7 +317,8 @@ export class BannerAd extends BaseAd {
     if (!dims) throw new NaijaAdsError('unknown_error', 'Banner fill did not include a valid logical banner_size.');
 
     const frame = el('div', 'naija-frame');
-    frame.style.width = `${dims.width}px`;
+    frame.style.width = '100%';
+    frame.style.maxWidth = `${dims.width}px`;
     frame.style.aspectRatio = `${dims.width} / ${dims.height}`;
     frame.setAttribute('aria-label', `Sponsored banner, ${dims.width} by ${dims.height}`);
 

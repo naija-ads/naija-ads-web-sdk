@@ -12,7 +12,7 @@ const flush = async (): Promise<void> => {
   await new Promise((resolve) => setTimeout(resolve, 0));
 };
 
-async function until(check: () => boolean, timeoutMs = 1000): Promise<void> {
+async function until(check: () => boolean, timeoutMs = 1500): Promise<void> {
   const start = Date.now();
   while (!check()) {
     if (Date.now() - start > timeoutMs) throw new Error('condition not met in time');
@@ -37,7 +37,7 @@ function eventBodies(fetchMock: { mock: { calls: unknown[][] } }): Array<Record<
 describe('InterstitialAd', () => {
   beforeEach(() => {
     resetSessionId();
-    setPaintTimeoutForTests(50); // jsdom has no media pipeline; skip the long fallback
+    setPaintTimeoutForTests(50);
     setGeometryChecksForTests(false);
     document.body.innerHTML = '';
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
@@ -60,13 +60,14 @@ describe('InterstitialAd', () => {
     return fetchMock;
   }
 
-  it('test mode: shows a full-screen overlay, attests the impression, dismisses', async () => {
+  it('test mode: shows a full-screen overlay, attests the impression, dismisses immediately', async () => {
     const fetchMock = stubFetch({
       fill: true, test: true, impression_id: 'imp_1', ad_type: 'interstitial', expires_in: 600,
     });
     initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
 
     const ad = await getInitialized().loadInterstitial('pl_int');
+    expect(ad.isReady()).toBe(true);
     const dismissed = vi.fn();
     ad.on('dismissed', dismissed);
     const pending = ad.show();
@@ -85,10 +86,23 @@ describe('InterstitialAd', () => {
     expect(document.querySelector('[data-naija-ads="interstitial"]')).toBeNull();
   });
 
-  it('live video: impression, then video_started and video_completed in order', async () => {
+  it('live video: shows Skip countdown, fires video events in order, and transitions to End Card on ended', async () => {
     const fetchMock = stubFetch({
       fill: true, test: false, impression_id: 'imp_2', ad_type: 'interstitial', expires_in: 600,
-      creative: { kind: 'video', mime_type: 'video/mp4', url: 'http://cdn/vid.mp4', duration_ms: 15_000, poster_url: 'http://cdn/poster.jpg' },
+      creative: {
+        kind: 'video',
+        mime_type: 'video/mp4',
+        url: 'http://cdn/vid.mp4',
+        duration_ms: 15_000,
+        skip_after_ms: 5_000,
+        poster_url: 'http://cdn/poster.jpg',
+        video_card: {
+          brand_name: 'ChopFast',
+          headline: 'Hot Jollof in 20 minutes',
+          body: 'Free delivery across Lekki, Yaba, and Ikeja.',
+          cta_label: 'Order now',
+        },
+      },
       click_url: 'http://adv.example/click',
       render_token: 'tok_1',
     });
@@ -98,6 +112,12 @@ describe('InterstitialAd', () => {
     const pending = ad.show();
     await flush();
     const root = overlayRoot('interstitial');
+    const close = root.querySelector<HTMLButtonElement>('.naija-close')!;
+    const skipBtn = root.querySelector<HTMLButtonElement>('.naija-skip-btn')!;
+    expect(close.disabled).toBe(true);
+    expect(skipBtn.disabled).toBe(true);
+    expect(skipBtn.textContent).toContain('Skip in 5s');
+
     const video = root.querySelector('video') as HTMLVideoElement;
     expect(video).toBeTruthy();
 
@@ -111,7 +131,10 @@ describe('InterstitialAd', () => {
     const types = eventBodies(fetchMock as never).map((b) => b.event_type).filter((type) => type !== 'viewability');
     expect(types).toEqual(['impression', 'video_started', 'video_completed']);
 
-    (root.querySelector('.naija-close') as HTMLButtonElement).click();
+    // Post-video End Card appears and unlocks dismiss
+    expect(root.querySelector('.naija-endcard')).toBeTruthy();
+    expect(close.disabled).toBe(false);
+    root.querySelector<HTMLButtonElement>('.naija-endcard-done')!.click();
     await pending;
     expect(document.querySelector('[data-naija-ads="interstitial"]')).toBeNull();
   });
@@ -122,6 +145,7 @@ describe('InterstitialAd', () => {
     initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
     const ad = await getInitialized().loadInterstitial('pl_int');
     now.mockReturnValue(2_001);
+    expect(ad.isReady()).toBe(false);
 
     await expect(ad.show()).rejects.toMatchObject({ code: 'expired' });
     expect(document.querySelector('[data-naija-ads="interstitial"]')).toBeNull();

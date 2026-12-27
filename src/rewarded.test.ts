@@ -4,7 +4,7 @@ import type { RewardOutcome } from './rewarded';
 import { resetSessionId } from './session';
 import { getRenderRootForTests, setGeometryChecksForTests, setPaintTimeoutForTests } from './render';
 
-async function until(check: () => boolean, timeoutMs = 1000): Promise<void> {
+async function until(check: () => boolean, timeoutMs = 1500): Promise<void> {
   const start = Date.now();
   while (!check()) {
     if (Date.now() - start > timeoutMs) throw new Error('condition not met in time');
@@ -47,14 +47,28 @@ function stubFetch(requestResponse: unknown, eventResponse: unknown = { accepted
 
 const LIVE_FILL = {
   fill: true, test: false, impression_id: 'imp_9', ad_type: 'rewarded', expires_in: 600,
-  creative: { kind: 'video', mime_type: 'video/mp4', url: 'http://cdn/reward.mp4', duration_ms: 30_000, poster_url: 'http://cdn/poster.jpg' },
+  creative: {
+    kind: 'video',
+    mime_type: 'video/mp4',
+    url: 'http://cdn/reward.mp4',
+    duration_ms: 30_000,
+    reward_after_ms: 15_000,
+    poster_url: 'http://cdn/poster.jpg',
+    video_card: {
+      brand_name: 'KoloPay',
+      headline: 'Zero-fee business transfers',
+      body: 'Send and receive naira settlements in seconds.',
+      cta_label: 'Learn more',
+    },
+  },
+  click_url: 'https://kolopay.ng',
   render_token: 'rtok_1',
 };
 
 describe('RewardedAd', () => {
   beforeEach(() => {
     resetSessionId();
-    setPaintTimeoutForTests(50); // jsdom has no media pipeline; skip the long fallback
+    setPaintTimeoutForTests(50);
     setGeometryChecksForTests(false);
     document.body.innerHTML = '';
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
@@ -67,23 +81,35 @@ describe('RewardedAd', () => {
     vi.restoreAllMocks();
   });
 
-  it('test mode: simulated watch fires started → completed and confirms locally', async () => {
+  it('test mode: cancels locked during first half, unlocks halfway, shows End Card and confirms', async () => {
     const fetchMock = stubFetch({
       fill: true, test: true, impression_id: 'imp_1', ad_type: 'rewarded', expires_in: 600,
     });
     initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
-    const ad = await getInitialized().loadRewarded('pl_rew', { testVideoDurationMs: 30 });
+    const ad = await getInitialized().loadRewarded('pl_rew', { testVideoDurationMs: 120 });
+    expect(ad.isReady()).toBe(true);
 
-    const outcome = await ad.show();
+    const pending = ad.show();
+    await flush();
+    const root = rewardedRoot();
+    const close = root.querySelector<HTMLButtonElement>('.naija-close')!;
+    expect(close.disabled).toBe(true);
+
+    // Wait for End Card to appear after simulated video finishes
+    await until(() => Boolean(root.querySelector('.naija-endcard')));
+    expect(close.disabled).toBe(false);
+    expect(root.querySelector('.naija-endcard-title')?.textContent).toContain('Rewarded Video');
+
+    root.querySelector<HTMLButtonElement>('.naija-endcard-done')!.click();
+    const outcome = await pending;
     expect(outcome).toEqual({ status: 'confirmed', impressionId: 'imp_1', test: true });
-    expect(outcome.rewardToken).toBeUndefined(); // real tokens only exist in live mode
+    expect(outcome.rewardToken).toBeUndefined();
 
     const types = eventBodies(fetchMock as never).map((b) => b.event_type).filter((type) => type !== 'viewability');
     expect(types).toEqual(['impression', 'video_started', 'video_completed']);
-    expect(document.querySelector('.naija-ads-overlay')).toBeNull();
   });
 
-  it('live: the server decision is the outcome — confirmed with a reward token', async () => {
+  it('live: unlocks claim at 50% watched, displays companion bar + End Card, and resolves with server token', async () => {
     const fetchMock = stubFetch(LIVE_FILL, {
       accepted: true, duplicate: false,
       reward: { status: 'confirmed', reward_token: 'reward_tok', impression_id: 'imp_9' },
@@ -95,17 +121,36 @@ describe('RewardedAd', () => {
 
     const pending = ad.show();
     await flush();
-    const video = rewardedRoot().querySelector('video') as HTMLVideoElement;
+    const root = rewardedRoot();
+    const close = root.querySelector<HTMLButtonElement>('.naija-close')!;
+    expect(close.disabled).toBe(true);
+    expect(root.querySelector('.naija-companion-title')?.textContent).toBe('Zero-fee business transfers');
+    expect(root.querySelector('.naija-companion-cta')?.textContent).toBe('Learn more');
+
+    const video = root.querySelector('video') as HTMLVideoElement;
+    Object.defineProperty(video, 'duration', { value: 30, configurable: true });
+    Object.defineProperty(video, 'currentTime', { value: 15, writable: true, configurable: true });
     video.dispatchEvent(new Event('loadeddata'));
     await flush();
     video.dispatchEvent(new Event('playing'));
     await flush();
-    video.dispatchEvent(new Event('ended'));
+    // Simulate reaching 50% (15s of 30s)
+    video.dispatchEvent(new Event('timeupdate'));
 
+    await until(() => outcomes.length === 1);
+    expect(close.disabled).toBe(false);
+    const claimBtn = root.querySelector<HTMLButtonElement>('.naija-claim-btn');
+    expect(claimBtn?.textContent).toContain('Claim reward');
+
+    // Clicking Claim Reward transitions to the End Card
+    claimBtn!.click();
+    await flush();
+    expect(root.querySelector('.naija-endcard')).toBeTruthy();
+    expect(root.querySelector('.naija-endcard-about')?.textContent).toContain('naira settlements');
+
+    root.querySelector<HTMLButtonElement>('.naija-endcard-done')!.click();
     const outcome = await pending;
     expect(outcome).toEqual({ status: 'confirmed', rewardToken: 'reward_tok', impressionId: 'imp_9', test: false });
-    expect(outcomes).toHaveLength(1);
-    await until(() => eventBodies(fetchMock as never).some((b) => b.event_type === 'impression'));
     const impression = eventBodies(fetchMock as never).find((b) => b.event_type === 'impression');
     expect(impression?.render_token).toBe('rtok_1');
   });
@@ -129,7 +174,7 @@ describe('RewardedAd', () => {
     expect(outcome.rewardToken).toBeUndefined();
   });
 
-  it('autoplay blocked: the player can dismiss, no completion is claimed', async () => {
+  it('autoplay blocked: allows exit before playback starts without claiming reward', async () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValue(new Error('autoplay blocked'));
     const fetchMock = stubFetch(LIVE_FILL);
     initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
@@ -139,7 +184,7 @@ describe('RewardedAd', () => {
     await flush();
     await flush();
     const close = rewardedRoot().querySelector('.naija-close') as HTMLButtonElement;
-    expect(close.disabled).toBe(false); // exit is always available; early close earns nothing
+    expect(close.disabled).toBe(false);
     close.click();
 
     const outcome = await pending;

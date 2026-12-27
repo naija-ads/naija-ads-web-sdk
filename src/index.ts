@@ -1,10 +1,12 @@
 /**
- * Naija Ads Web SDK — public surface (spec §7):
- *   NaijaAds.initialize({ appId, baseUrl, mode? })
- *   NaijaAds.loadBanner(placementId, options?)
- *   NaijaAds.loadInterstitial(placementId)
- *   NaijaAds.loadRewarded(placementId, options?)
- *   NaijaAds.destroyAll()
+ * Naija Ads Web SDK v0.4 — public surface:
+ *   NaijaAds.initialize({ appId, baseUrl?, mode?, theme? })
+ *   NaijaAds.createAds({ appId, ... })
+ *   ads.mount(containerOrSelector, { placementId, format, ... })   // zero-guesswork inline mount
+ *   defineNaijaAdElement()                                         // declarative <naija-ad> element
+ *   ads.loadBanner / loadNative / loadAudio / loadInterstitial / loadRewarded
+ *   ads.preloadInterstitial / preloadRewarded                      // AdMob-style preload (null on no_fill)
+ *   ads.destroyAll()
  *
  * Everything money- or auction-related happens server-side; this SDK only
  * requests, renders, attests and reports (AGENTS.md §6.4). APP_ID is public;
@@ -17,11 +19,15 @@ import type { AudioOptions } from './audio';
 import { BannerAd, DEFAULT_REFRESH_MS, MIN_REFRESH_MS, validateBannerOptions } from './banner';
 import type { BannerOptions } from './banner';
 import { ApiClient } from './client';
-import { NaijaAdsError } from './errors';
+import { defineNaijaAdElement as registerCustomElement } from './element';
+import { isNaijaAdsError, NaijaAdsError } from './errors';
 import { InterstitialAd } from './interstitial';
+import type { InterstitialOptions } from './interstitial';
+import { mountSlot } from './mount';
+import type { InlineAdFormat, MountedAd, MountedInstance, MountOptions } from './mount';
 import { NativeAd } from './native';
 import type { NativeAssetSnapshot, NativeOptions } from './native';
-import { detectDeviceType, measureWidthDp, slotHeightDp } from './render';
+import { detectDeviceType, detectOrientation, measureWidthDp, slotHeightDp } from './render';
 import { RewardedAd } from './rewarded';
 import type { RewardedOptions } from './rewarded';
 import { getSessionId } from './session';
@@ -45,22 +51,26 @@ export type {
   AdResponse,
   AdType,
   AudioPlaybackMode,
-  Creative,
   BannerLayout,
+  BannerScaling,
+  Creative,
   DeviceType,
   EventAck,
   NativeAssets,
   NativeLayout,
   RewardResult,
   TrackInfo,
+  VideoCard,
+  ViewportOrientation,
 } from './types';
 export type { BannerAd, BannerCreativeSnapshot, BannerCustomRenderer, BannerOptions } from './banner';
 export type { AudioAd, AudioOptions } from './audio';
 export type { NativeAd, NativeAssetSnapshot, NativeOptions };
-export type { InterstitialAd, InterstitialOutcome } from './interstitial';
+export type { InterstitialAd, InterstitialOptions, InterstitialOutcome } from './interstitial';
 export type { RewardOutcome, RewardedAd, RewardedOptions } from './rewarded';
+export type { InlineAdFormat, MountedAd, MountedInstance, MountOptions };
 
-/** Temporary production API host until a custom domain is attached. */
+/** Production API host. */
 export const DEFAULT_BASE_URL = 'https://naija-ads-api.pxxlspace.cv';
 /** Staging API host for integration testing against staging inventory. */
 export const STAGING_BASE_URL = 'https://naija-ads-api-staging.pxxlspace.cv';
@@ -82,9 +92,15 @@ export interface NaijaAdsConfig {
 
 export interface NaijaAds {
   readonly sessionId: string;
+  /** Zero-guesswork drop-in inline mount (auto-measures, auto-themes, collapses cleanly on no_fill). */
+  mount(target: HTMLElement | string, options: MountOptions): MountedAd;
   loadBanner(placementId: string, options?: BannerOptions): Promise<BannerAd>;
-  loadInterstitial(placementId: string): Promise<InterstitialAd>;
+  loadInterstitial(placementId: string, options?: InterstitialOptions): Promise<InterstitialAd>;
   loadRewarded(placementId: string, options?: RewardedOptions): Promise<RewardedAd>;
+  /** AdMob-style preload: returns the ready ad or `null` on normal `no_fill`. */
+  preloadInterstitial(placementId: string, options?: InterstitialOptions): Promise<InterstitialAd | null>;
+  /** AdMob-style preload: returns the ready ad or `null` on normal `no_fill`. */
+  preloadRewarded(placementId: string, options?: RewardedOptions): Promise<RewardedAd | null>;
   loadAudio(placementId: string, options?: AudioOptions): Promise<AudioAd>;
   loadNative(placementId: string, options?: NativeOptions): Promise<NativeAd>;
   /** Tears down every ad created by this instance (timers, overlays, media). */
@@ -129,6 +145,11 @@ export function createAds(config: NaijaAdsConfig): NaijaAds {
   return validateAndCreate(config);
 }
 
+/** Registers the declarative `<naija-ad>` custom HTML element in the current window. */
+export function defineNaijaAdElement(tagName = 'naija-ad'): void {
+  registerCustomElement((cfg) => createAds(cfg), tagName);
+}
+
 /** Creates (or replaces) the global SDK instance. `mode` defaults to 'test'. */
 export function initialize(config: NaijaAdsConfig): NaijaAds {
   const next = validateAndCreate(config);
@@ -170,6 +191,10 @@ class Impl implements NaijaAds {
     return { ...this.defaultTheme, ...slotTheme };
   }
 
+  mount(target: HTMLElement | string, options: MountOptions): MountedAd {
+    return mountSlot(this, target, options);
+  }
+
   async loadBanner(placementId: string, options: BannerOptions = {}): Promise<BannerAd> {
     validateBannerOptions(options);
     const requestFor = (slot: HTMLElement | null, layout = options.layout): Promise<AdResponse> => {
@@ -207,7 +232,7 @@ class Impl implements NaijaAds {
     return ad;
   }
 
-  async loadInterstitial(placementId: string): Promise<InterstitialAd> {
+  async loadInterstitial(placementId: string, options: InterstitialOptions = {}): Promise<InterstitialAd> {
     const response = await this.request(placementId, 'interstitial');
     let adRef: InterstitialAd | undefined;
     const deps: AdDeps = {
@@ -218,10 +243,19 @@ class Impl implements NaijaAds {
         if (adRef) this.ads.delete(adRef);
       },
     };
-    const ad = new InterstitialAd(deps, placementId);
+    const ad = new InterstitialAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
     adRef = ad;
     this.ads.add(ad);
     return ad;
+  }
+
+  async preloadInterstitial(placementId: string, options: InterstitialOptions = {}): Promise<InterstitialAd | null> {
+    try {
+      return await this.loadInterstitial(placementId, options);
+    } catch (err) {
+      if (isNaijaAdsError(err) && err.code === 'no_fill') return null;
+      throw err;
+    }
   }
 
   async loadRewarded(placementId: string, options: RewardedOptions = {}): Promise<RewardedAd> {
@@ -235,10 +269,19 @@ class Impl implements NaijaAds {
         if (adRef) this.ads.delete(adRef);
       },
     };
-    const ad = new RewardedAd(deps, placementId, options);
+    const ad = new RewardedAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
     adRef = ad;
     this.ads.add(ad);
     return ad;
+  }
+
+  async preloadRewarded(placementId: string, options: RewardedOptions = {}): Promise<RewardedAd | null> {
+    try {
+      return await this.loadRewarded(placementId, options);
+    } catch (err) {
+      if (isNaijaAdsError(err) && err.code === 'no_fill') return null;
+      throw err;
+    }
   }
 
   async loadAudio(placementId: string, options: AudioOptions = {}): Promise<AudioAd> {
@@ -289,7 +332,15 @@ class Impl implements NaijaAds {
     slotHeightDp?: number,
     deviceType?: DeviceType,
   ): Promise<AdResponse> {
-    const response = await this.client.requestAd({ placementId, adType, sessionId: this.sessionId, slotWidthDp, slotHeightDp, deviceType });
+    const response = await this.client.requestAd({
+      placementId,
+      adType,
+      sessionId: this.sessionId,
+      slotWidthDp,
+      slotHeightDp,
+      deviceType: deviceType ?? detectDeviceType(),
+      orientation: detectOrientation(),
+    });
     if (!response.fill) throw noFillError(placementId, response);
     return response;
   }

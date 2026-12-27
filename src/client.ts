@@ -14,6 +14,7 @@ import type {
   EventAck,
   EventAckWire,
   EventWire,
+  ViewportOrientation,
 } from './types';
 
 export interface ClientConfig {
@@ -40,6 +41,7 @@ export interface RequestAdInput {
   slotWidthDp?: number;
   slotHeightDp?: number;
   deviceType?: DeviceType;
+  orientation?: ViewportOrientation;
 }
 
 function stripTrailingSlashes(url: string): string {
@@ -98,6 +100,7 @@ export class ApiClient {
         ...(input.slotWidthDp !== undefined ? { slot_width_dp: input.slotWidthDp } : {}),
         ...(input.slotHeightDp !== undefined ? { slot_height_dp: input.slotHeightDp } : {}),
         ...(input.deviceType !== undefined ? { device_type: input.deviceType } : {}),
+        ...(input.orientation !== undefined ? { orientation: input.orientation } : {}),
       },
     };
     this.log('requestAd', { placementId: input.placementId, adType: input.adType, mode: this.mode });

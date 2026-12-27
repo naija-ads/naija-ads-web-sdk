@@ -15,12 +15,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { FORMAT_SPECS, PROMPTS, buildPrompt, generateIntegrationSnippet, lintIntegrationCode } from './specs.mjs';
+import {
+  FORMAT_SPECS,
+  PROMPTS,
+  buildAdvertiserCreativeBrief,
+  buildPrompt,
+  generateIntegrationSnippet,
+  lintIntegrationCode,
+  validateCreativeManifest,
+} from './specs.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 
-const SERVER_INFO = { name: 'naija-ads-mcp', version: '0.1.0' };
+const SERVER_INFO = { name: 'naija-ads-mcp', version: '0.2.0' };
 const PROTOCOL_VERSION = '2024-11-05';
 
 const TOOLS = [
@@ -40,16 +48,16 @@ const TOOLS = [
   },
   {
     name: 'generate_sdk_integration',
-    description: 'Generate a compliant naija-ads-web-sdk integration snippet for React, Next.js, Vue, or Vanilla JS/TS with theme tokens and proper cleanup.',
+    description: 'Generate a compliant naija-ads-web-sdk v0.4 integration snippet for HTML (<naija-ad>), React, Next.js, Vue, or Vanilla JS/TS using ads.mount(), preload helpers, auto theme, and cleanup.',
     inputSchema: {
       type: 'object',
       properties: {
-        framework: { type: 'string', enum: ['react', 'nextjs', 'vue', 'vanilla'], default: 'react' },
+        framework: { type: 'string', enum: ['html', 'react', 'nextjs', 'vue', 'vanilla'], default: 'react' },
         format: { type: 'string', enum: ['banner', 'interstitial', 'rewarded', 'audio', 'native'], default: 'banner' },
         app_id: { type: 'string', description: 'Public APP_ID (e.g. app_...)' },
         placement_id: { type: 'string', description: 'Public placement ID (e.g. plc_...)' },
         mode: { type: 'string', enum: ['test', 'live'], default: 'test' },
-        theme_mode: { type: 'string', enum: ['light', 'dark'], default: 'light' },
+        theme_mode: { type: 'string', enum: ['auto', 'light', 'dark'], default: 'auto' },
         ambient_audio: { type: 'boolean', description: 'Use compact ambient/in-game radio mode for audio ads.', default: false },
       },
       required: ['format'],
@@ -79,6 +87,37 @@ const TOOLS = [
         slot_width_dp: { type: 'number', description: 'Optional banner slot width in CSS px.' },
       },
       required: ['app_id', 'placement_id', 'ad_type'],
+    },
+  },
+  {
+    name: 'get_advertiser_creative_brief',
+    description: 'Return an agent-ready creative production brief for advertisers: exact 2x retina banner sizes, 30s/60s H.264 video & ffmpeg flags, safe zones, and End Card/native copy budgets.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        format: { type: 'string', enum: ['banner', 'interstitial', 'rewarded', 'audio', 'native'], default: 'banner' },
+        brand_name: { type: 'string', description: 'Advertiser brand name.' },
+        offer: { type: 'string', description: 'Key offer or product message.' },
+        destination_url: { type: 'string', description: 'Landing page URL.' },
+        brand_colors: { type: 'string', description: 'Optional brand hex palette.' },
+      },
+      required: ['format'],
+    },
+  },
+  {
+    name: 'validate_creative_manifest',
+    description: 'Validate a planned batch of advertiser creatives (dimensions, duration, file caps, headline/body/CTA lengths, URL format) before generating or uploading.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        format: { type: 'string', enum: ['banner', 'interstitial', 'rewarded', 'audio', 'native'] },
+        assets: {
+          type: 'array',
+          description: 'List of planned creative descriptors to check.',
+          items: { type: 'object' },
+        },
+      },
+      required: ['format', 'assets'],
     },
   },
 ];
@@ -230,6 +269,30 @@ export async function handleRpcRequest(msg, fetchImpl = globalThis.fetch) {
       } catch (err) {
         return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: `Request failed: ${err.message}` }] } };
       }
+    }
+
+    if (name === 'get_advertiser_creative_brief') {
+      const brief = buildAdvertiserCreativeBrief({
+        format: args.format,
+        brandName: args.brand_name,
+        offer: args.offer,
+        destinationUrl: args.destination_url,
+        brandColors: args.brand_colors,
+      });
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: { content: [{ type: 'text', text: JSON.stringify(brief, null, 2) }] },
+      };
+    }
+
+    if (name === 'validate_creative_manifest') {
+      const report = validateCreativeManifest({ format: args.format, assets: args.assets });
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: { content: [{ type: 'text', text: JSON.stringify(report, null, 2) }] },
+      };
     }
 
     return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown tool: ${name}` } };

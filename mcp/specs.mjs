@@ -1,6 +1,7 @@
 /**
- * Canonical Naija Ads format specifications, code generator, and static
- * integration linter shared by the MCP server and tests.
+ * Canonical Naija Ads format specifications, code generator, static
+ * integration linter, and Advertiser creative brief/validator shared by the
+ * `@naija-ads/mcp` server and tests (ADR 0026, ADR 0027, ADR 0028).
  */
 
 export const FORMAT_SPECS = {
@@ -9,11 +10,16 @@ export const FORMAT_SPECS = {
     floor_cpm_kobo: 45000,
     floor_cpm_ngn: 450,
     gif_floor_cpm_kobo: 54000,
+    recommended_sizes: {
+      anchored: ['320x50', '728x90'],
+      inline: ['300x250', '300x300'],
+    },
     layouts: {
       anchored: ['320x50', '320x100', '468x60', '728x90', '970x90'],
-      inline: ['250x250', '300x250', '300x300', '336x280'],
+      inline: ['300x250', '300x300', '250x250', '336x280'],
     },
-    media_rules: 'PNG/JPEG (1x, 2x, 3x up to 1 MB) or animated GIF (exact 1x up to 3 MB). Never mix anchored and inline sizes.',
+    fluid_inline_scaling: 'Inline 300x300 and 300x250 fluidly downscale (up to 35% with aspect ratio preserved) to fill 200-299px containers cleanly; 250x250 is legacy-supported.',
+    media_rules: 'PNG/JPEG (1x, 2x, 3x up to 1 MB) or animated GIF (exact 1x up to 3 MB). 2x retina PNG recommended (e.g. 640x100, 600x500, 600x600, 1456x180). Never mix anchored and inline sizes.',
     events: ['impression', 'click', 'viewability'],
     viewability: '>=50% visible for >=1000ms',
   },
@@ -21,7 +27,8 @@ export const FORMAT_SPECS = {
     ad_type: 'interstitial',
     floor_cpm_kobo: 120000,
     floor_cpm_ngn: 1200,
-    media_rules: 'Full-screen PNG/JPEG (>=320x480, <=1 MB) or MP4 H.264 Baseline + AAC video (<=30s, <=10 MB) with poster.',
+    media_rules: 'Full-screen PNG/JPEG (>=320x480, <=1 MB) or MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB) with poster. Optional secondary orientation cut (alt_file), companion card copy (brand_name, headline, body, cta_label, icon), and 5s default Skip Ad timer + post-video End Card.',
+    skip_after_ms_default: 5000,
     events: ['impression', 'click', 'video_started', 'video_completed', 'viewability'],
     viewability: '>=50% visible for >=1000ms (image) or >=2000ms (video)',
   },
@@ -29,7 +36,8 @@ export const FORMAT_SPECS = {
     ad_type: 'rewarded',
     floor_cpm_kobo: 160000,
     floor_cpm_ngn: 1600,
-    media_rules: 'MP4 H.264 Baseline + AAC video (<=30s, <=10 MB) with poster. Grant reward ONLY when server confirms reward.status === "confirmed".',
+    media_rules: 'MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB; 15-30s recommended) with poster. Optional secondary orientation cut (alt_file) and companion/End Card copy (brand_name, headline, body, cta_label, icon). Cancel button is locked until 50% watched; reward unlocks halfway server-side and transitions to End Card. Grant reward ONLY when outcome.status === "confirmed" and server verifies outcome.rewardToken.',
+    reward_threshold: '50% of video duration (server-enforced)',
     events: ['impression', 'click', 'video_started', 'video_completed', 'viewability'],
     viewability: '>=50% visible for >=2000ms',
   },
@@ -49,7 +57,7 @@ export const FORMAT_SPECS = {
     floor_cpm_kobo: 60000,
     floor_cpm_ngn: 600,
     layouts: ['card', 'compact', 'tile'],
-    media_rules: 'PNG/JPEG hero (>=300x150, <=1 MB) + optional brand icon (>=64x64, <=256 KB) + plain-text headline (2-70), body (10-180), cta_label (2-28), brand_name (2-50). Themeable via AdTheme inside closed Shadow DOM (ADR 0027).',
+    media_rules: 'PNG/JPEG hero (>=300x150, 1200x628 recommended, <=1 MB) + optional brand icon (>=64x64, <=256 KB) + plain-text headline (2-70), body (10-180), cta_label (2-28), brand_name (2-50). Themeable via AdTheme inside closed Shadow DOM (ADR 0027).',
     events: ['impression', 'click', 'viewability'],
     viewability: '>=50% visible for >=1000ms',
   },
@@ -61,30 +69,57 @@ export function generateIntegrationSnippet({
   appId = 'app_YOUR_APP_ID',
   placementId = 'plc_YOUR_PLACEMENT_ID',
   mode = 'test',
-  themeMode = 'light',
+  themeMode = 'auto',
   ambientAudio = false,
 } = {}) {
   const themeSnippet =
     themeMode === 'dark'
-      ? `{ mode: 'dark', accentColor: '#16a34a', borderRadius: 12 }`
-      : `{ mode: 'light', accentColor: '#0a7d33', borderRadius: 10 }`;
+      ? `{ mode: 'dark', accentColor: '#008751', borderRadius: 12 }`
+      : themeMode === 'light'
+        ? `{ mode: 'light', accentColor: '#008751', borderRadius: 10 }`
+        : `{ mode: 'auto', accentColor: '#008751', borderRadius: 12 }`;
+
+  if (framework === 'html' && (format === 'banner' || format === 'native' || format === 'audio')) {
+    const layoutAttr =
+      format === 'banner'
+        ? ` layout="inline"`
+        : format === 'native'
+          ? ` layout="card"`
+          : ambientAudio
+            ? ` layout="ambient"`
+            : ` layout="card"`;
+    return `<script type="module">
+  import { defineNaijaAdElement } from 'naija-ads-web-sdk';
+  defineNaijaAdElement();
+</script>
+
+<!-- Zero size-guessing: auto-measures container, matches light/dark, collapses cleanly on no_fill -->
+<naija-ad
+  app-id="${appId}"
+  placement-id="${placementId}"
+  format="${format}"${layoutAttr}
+  mode="${mode}"
+  theme="${themeMode}"
+></naija-ad>
+`;
+  }
 
   const loadCall =
     format === 'banner'
-      ? `await ads.loadBanner('${placementId}', { container, layout: 'inline', theme: ${themeSnippet} })`
+      ? `ads.mount(container, { placementId: '${placementId}', format: 'banner', bannerLayout: 'inline', theme: ${themeSnippet} })`
       : format === 'native'
-        ? `await ads.loadNative('${placementId}', { container, layout: 'card', theme: ${themeSnippet} })`
+        ? `ads.mount(container, { placementId: '${placementId}', format: 'native', nativeLayout: 'card', theme: ${themeSnippet} })`
         : format === 'audio'
-          ? `await ads.loadAudio('${placementId}', { container, playbackMode: '${ambientAudio ? 'ambient' : 'card'}', volume: 0.8, theme: ${themeSnippet} })`
+          ? `ads.mount(container, { placementId: '${placementId}', format: 'audio', audioPlaybackMode: '${ambientAudio ? 'ambient' : 'card'}', theme: ${themeSnippet} })`
           : format === 'rewarded'
-            ? `const ad = await ads.loadRewarded('${placementId}');\nconst outcome = await ad.show();\nif (outcome.rewarded) {\n  // Verify outcome.reward?.rewardToken on your server before granting items\n}\nad.destroy();`
-            : `const ad = await ads.loadInterstitial('${placementId}');\nawait ad.show();\nad.destroy();`;
+            ? `const ad = await ads.preloadRewarded('${placementId}');\nif (!ad || !ad.isReady()) return;\nconst outcome = await ad.show();\nif (outcome.status === 'confirmed' && outcome.rewardToken) {\n  // Verify outcome.rewardToken on your backend via POST /v1/rewards/verify before granting items\n}\nad.destroy();`
+            : `const ad = await ads.preloadInterstitial('${placementId}');\nif (!ad || !ad.isReady()) return;\nawait ad.show();\nad.destroy();`;
 
   if (framework === 'react' || framework === 'nextjs') {
     const directive = framework === 'nextjs' ? `'use client';\n\n` : '';
     if (format === 'interstitial' || format === 'rewarded') {
       return `${directive}import { useCallback, useEffect, useRef } from 'react';
-import { createAds, isNaijaAdsError } from 'naija-ads-web-sdk';
+import { createAds } from 'naija-ads-web-sdk';
 import type { NaijaAds } from 'naija-ads-web-sdk';
 
 export function AdTriggerButton() {
@@ -98,20 +133,15 @@ export function AdTriggerButton() {
   const handleOpenAd = useCallback(async () => {
     const ads = adsRef.current;
     if (!ads) return;
-    try {
-      ${loadCall.replace(/\n/g, '\n      ')}
-    } catch (err) {
-      if (isNaijaAdsError(err) && err.code === 'no_fill') return;
-      console.error(err);
-    }
+    ${loadCall.replace(/\n/g, '\n    ')}
   }, []);
 
-  return <button type="button" onClick={handleOpenAd}>Watch Ad</button>;
+  return <button type="button" onClick={handleOpenAd}>${format === 'rewarded' ? 'Watch Ad for Reward' : 'Continue'}</button>;
 }
 `;
     }
     return `${directive}import { useEffect, useRef } from 'react';
-import { createAds, isNaijaAdsError } from 'naija-ads-web-sdk';
+import { createAds } from 'naija-ads-web-sdk';
 
 export function NaijaAdWidget() {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -119,23 +149,10 @@ export function NaijaAdWidget() {
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    let cancelled = false;
     const ads = createAds({ appId: '${appId}', mode: '${mode}', theme: ${themeSnippet} });
-
-    (async () => {
-      try {
-        const ad = ${loadCall};
-        if (cancelled) { ad.destroy(); return; }
-        ad.on('impression', ({ impressionId }) => console.debug('Impression:', impressionId));
-      } catch (err) {
-        if (!cancelled && isNaijaAdsError(err) && err.code === 'no_fill') {
-          container.style.display = 'none';
-        }
-      }
-    })();
-
+    const slot = ${loadCall};
     return () => {
-      cancelled = true;
+      slot.destroy();
       ads.destroyAll();
     };
   }, []);
@@ -146,21 +163,36 @@ export function NaijaAdWidget() {
   }
 
   if (framework === 'vue') {
+    if (format === 'interstitial' || format === 'rewarded') {
+      return `<script setup lang="ts">
+import { onUnmounted } from 'vue';
+import { createAds } from 'naija-ads-web-sdk';
+
+const ads = createAds({ appId: '${appId}', mode: '${mode}', theme: ${themeSnippet} });
+
+async function openAd() {
+  ${loadCall.replace(/\n/g, '\n  ')}
+}
+
+onUnmounted(() => ads.destroyAll());
+</script>
+
+<template>
+  <button type="button" @click="openAd">${format === 'rewarded' ? 'Watch Ad for Reward' : 'Continue'}</button>
+</template>
+`;
+    }
     return `<script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
-import { createAds, isNaijaAdsError } from 'naija-ads-web-sdk';
+import { createAds } from 'naija-ads-web-sdk';
 
 const containerRef = ref<HTMLElement | null>(null);
 const ads = createAds({ appId: '${appId}', mode: '${mode}', theme: ${themeSnippet} });
 
-onMounted(async () => {
+onMounted(() => {
+  if (!containerRef.value) return;
   const container = containerRef.value;
-  if (!container) return;
-  try {
-    ${format === 'interstitial' || format === 'rewarded' ? loadCall.replace(/\n/g, '\n    ') : `await (${loadCall});`}
-  } catch (err) {
-    if (isNaijaAdsError(err) && err.code === 'no_fill') container.style.display = 'none';
-  }
+  ${loadCall};
 });
 
 onUnmounted(() => ads.destroyAll());
@@ -172,7 +204,7 @@ onUnmounted(() => ads.destroyAll());
 `;
   }
 
-  return `import { createAds, isNaijaAdsError } from 'naija-ads-web-sdk';
+  return `import { createAds } from 'naija-ads-web-sdk';
 
 const ads = createAds({
   appId: '${appId}',
@@ -181,12 +213,7 @@ const ads = createAds({
 });
 
 async function mountAd(container) {
-  try {
-    ${format === 'interstitial' || format === 'rewarded' ? loadCall.replace(/\n/g, '\n    ') : `const ad = ${loadCall};\n    return ad;`}
-  } catch (err) {
-    if (isNaijaAdsError(err) && err.code === 'no_fill') return null;
-    throw err;
-  }
+  ${format === 'interstitial' || format === 'rewarded' ? loadCall.replace(/\n/g, '\n  ') : `return ${loadCall};`}
 }
 
 // Call ads.destroyAll() on page/scene teardown.
@@ -207,11 +234,11 @@ export function lintIntegrationCode(code) {
     });
   }
 
-  if (/(loadBanner|loadAudio|loadNative|loadInterstitial|loadRewarded)\s*\(/.test(code) && !/destroy(All)?\s*\(/.test(code)) {
+  if (/(loadBanner|loadAudio|loadNative|loadInterstitial|loadRewarded|preloadInterstitial|preloadRewarded|\.mount)\s*\(/.test(code) && !/destroy(All)?\s*\(/.test(code)) {
     findings.push({
       severity: 'error',
       rule: 'missing_cleanup',
-      message: 'Loaded ad instances must be torn down with ad.destroy() or ads.destroyAll() on unmount/scene exit to prevent leaked timers and observers.',
+      message: 'Loaded or mounted ad instances must be torn down with destroy() or ads.destroyAll() on unmount/scene exit to prevent leaked timers and observers.',
     });
   }
 
@@ -223,11 +250,19 @@ export function lintIntegrationCode(code) {
     });
   }
 
-  if (/loadRewarded\s*\(/.test(code) && !/\.rewarded\b|rewardToken|reward_token/.test(code)) {
+  if (/(loadRewarded|preloadRewarded)\s*\(/.test(code) && !/status\s*===?\s*['"]confirmed['"]|rewardToken|reward_token/.test(code)) {
     findings.push({
       severity: 'error',
       rule: 'unverified_reward_grant',
-      message: 'Rewarded ads must check outcome.rewarded (and verify rewardToken server-side in live mode) before granting user rewards (AGENTS.md §6.5).',
+      message: 'Rewarded ads must check outcome.status === "confirmed" and verify outcome.rewardToken server-side via POST /v1/rewards/verify before granting user rewards (AGENTS.md §6.5).',
+    });
+  }
+
+  if (/outcome\.rewarded\b/.test(code)) {
+    findings.push({
+      severity: 'error',
+      rule: 'deprecated_outcome_property',
+      message: 'RewardOutcome uses outcome.status === "confirmed" and outcome.rewardToken (not outcome.rewarded).',
     });
   }
 
@@ -255,24 +290,183 @@ export function lintIntegrationCode(code) {
 }
 
 // ---------------------------------------------------------------------------
-// MCP Prompts — guided integration playbooks.
-//
-// Prompts are the third MCP primitive (alongside tools and resources). They
-// surface in the developer's agent/client as reusable, parameterized workflows
-// (typically slash-commands) that orchestrate the DX tools above into an
-// end-to-end "integrate the SDK for me" experience. The text is deliberately
-// imperative and invariant-first so the calling agent produces compliant code
-// on the first pass instead of discovering the rules by trial and error.
+// Advertiser Agent DX — Creative Brief Generator & Manifest Validator (ADR 0028)
 // ---------------------------------------------------------------------------
 
-const FRAMEWORK_ENUM = ['react', 'nextjs', 'vue', 'vanilla'];
+export function buildAdvertiserCreativeBrief({
+  format = 'banner',
+  brandName = 'Your Brand',
+  offer = 'Your core offer',
+  destinationUrl = 'https://yourbusiness.ng',
+  brandColors = '#008751, #072B1C',
+} = {}) {
+  const base = {
+    brand_name: brandName,
+    offer,
+    destination_url: destinationUrl,
+    brand_colors: brandColors,
+    format,
+    floor_cpm_ngn: FORMAT_SPECS[format]?.floor_cpm_ngn ?? 450,
+    policy_guardrails: [
+      'No misleading fake UI buttons (fake close icons, fake OS notifications).',
+      'Keep key logos and headlines inside the inner 85% safe zone so nothing clips near edges.',
+      'Plain text only in headline, body, brand_name, and cta_label (no HTML tags).',
+      'Use crisp high-contrast typography legible at arm length on mobile phones.',
+    ],
+  };
+
+  if (format === 'banner') {
+    return {
+      ...base,
+      recommended_assets: [
+        { role: 'Mobile Anchored Strip', logical: '320x50', export_2x_px: '640x100', format: 'PNG/JPEG <= 1 MB', notes: 'Single crisp headline + brand logo + short CTA pill; avoid tiny body text.' },
+        { role: 'Inline Feed Card (Universal)', logical: '300x250', export_2x_px: '600x500', format: 'PNG/JPEG <= 1 MB', notes: 'Hero visual + headline + CTA; fluidly scales down to 220px slots.' },
+        { role: 'Inline Square (1:1 Social Flyer)', logical: '300x300', export_2x_px: '600x600', format: 'PNG/JPEG <= 1 MB', notes: 'Fluidly fits 200-340px square containers — no separate 250x250 needed.' },
+        { role: 'Desktop Leaderboard', logical: '728x90', export_2x_px: '1456x180', format: 'PNG/JPEG <= 1 MB', notes: 'Wide horizontal lockup: logo left, offer center, CTA button right.' },
+      ],
+      tip: 'Or drop a single high-res image into the Naija Ads Dashboard Smart Resize Studio to export all 4 crisp 2x PNGs automatically.',
+    };
+  }
+
+  if (format === 'rewarded' || format === 'interstitial') {
+    return {
+      ...base,
+      video_spec: {
+        container: 'MP4',
+        video_codec: 'H.264 (Baseline, Main, or High profile)',
+        audio_codec: 'AAC (optional for silent video)',
+        max_duration_sec: 60,
+        recommended_duration_sec: format === 'rewarded' ? '15-30s (reward unlocks at 50% watched)' : '10-20s (5s Skip Ad countdown)',
+        max_size_mb: 25,
+        orientations: [
+          'Single video works cleanly on both phone & desktop (SDK renders a blurred ambient backdrop).',
+          'Recommended primary cut: 1080x1920 (9:16 portrait) for mobile-first Nigeria OR 1920x1080 (16:9 landscape).',
+          'Optional second cut (alt_file): upload the opposite orientation for custom full-bleed framing on both.',
+        ],
+        ffmpeg_encode_command: 'ffmpeg -i input.mov -c:v libx264 -profile:v main -pix_fmt yuv420p -movflags +faststart -c:a aac -b:a 128k -t 30 output.mp4',
+      },
+      companion_and_end_card: {
+        poster: 'PNG/JPEG <= 1 MB (auto-captured in dashboard from video frame or upload custom 1280x720 / 1080x1920 poster).',
+        icon: 'Optional square PNG/JPEG >= 64x64, <= 256 KB (recommended 256x256).',
+        brand_name: '2-50 characters',
+        headline: '2-70 characters (shown on bottom video bar & End Card)',
+        body: '10-180 characters ("About" copy explaining the offer)',
+        cta_label: '2-28 characters (e.g. "Learn more", "Order now", "Install app")',
+        destination_url: 'Full http(s) landing page URL opened when viewer clicks the bar or End Card CTA.',
+      },
+    };
+  }
+
+  if (format === 'native') {
+    return {
+      ...base,
+      required_assets: {
+        hero_image: 'PNG/JPEG >= 300x150 (recommended 1200x628, 16:9), <= 1 MB. Clean visual with no baked-in text clutter.',
+        icon: 'Optional square PNG/JPEG >= 64x64 (recommended 256x256), <= 256 KB.',
+        brand_name: '2-50 characters',
+        headline: '2-70 characters',
+        body: '10-180 characters',
+        cta_label: '2-28 characters',
+      },
+    };
+  }
+
+  return {
+    ...base,
+    audio_spec: {
+      container: 'MP3 or M4A (AAC)',
+      max_duration_sec: 60,
+      max_size_mb: 10,
+      companion_banner: 'Required canonical banner (recommended 600x500 @2x for 300x250 or 600x600 @2x for 300x300, <= 1 MB).',
+      optional_metadata: ['track_title (<=120)', 'artist_name (<=120)', 'audio_genre', 'audio_mood', 'is_explicit'],
+    },
+  };
+}
+
+const VALID_BANNER_SIZES = [
+  [320, 50], [320, 100], [468, 60], [728, 90], [970, 90],
+  [250, 250], [300, 250], [300, 300], [336, 280],
+];
+
+export function validateCreativeManifest({ format = 'banner', assets = [] } = {}) {
+  const issues = [];
+  if (!Array.isArray(assets) || assets.length === 0) {
+    return { valid: false, issues: [{ index: -1, field: 'assets', message: 'Provide at least one planned asset to validate.' }] };
+  }
+
+  assets.forEach((a, index) => {
+    const push = (field, message) => issues.push({ index, field, message });
+    if (a.destination_url && !/^https?:\/\//i.test(String(a.destination_url))) {
+      push('destination_url', 'Must be a full http(s) URL.');
+    }
+
+    if (format === 'banner') {
+      const w = Number(a.width);
+      const h = Number(a.height);
+      const isGif = String(a.mime_type ?? '').toLowerCase() === 'image/gif';
+      const maxDensity = isGif ? 1 : 3;
+      const canonical = VALID_BANNER_SIZES.some(([bw, bh]) =>
+        Array.from({ length: maxDensity }, (_, i) => i + 1).some((d) => w === bw * d && h === bh * d),
+      );
+      if (!canonical) {
+        push('dimensions', `${w}x${h} is not a canonical 1x/2x/3x banner size. Recommended 2x exports: 640x100 (320x50), 600x500 (300x250), 600x600 (300x300), 1456x180 (728x90).`);
+      }
+      const maxBytes = isGif ? 3 * 1024 * 1024 : 1024 * 1024;
+      if (typeof a.size_bytes === 'number' && a.size_bytes > maxBytes) {
+        push('size_bytes', `Exceeds ${isGif ? '3 MB GIF' : '1 MB image'} cap.`);
+      }
+    }
+
+    if (format === 'rewarded' || format === 'interstitial') {
+      const isVideo = format === 'rewarded' || String(a.kind ?? 'video') === 'video';
+      if (isVideo) {
+        if (typeof a.duration_sec === 'number' && (a.duration_sec < 1 || a.duration_sec > 60)) {
+          push('duration_sec', `Video duration ${a.duration_sec}s must be between 1s and 60s.`);
+        }
+        if (typeof a.size_bytes === 'number' && a.size_bytes > 25 * 1024 * 1024) {
+          push('size_bytes', 'Video exceeds 25 MB cap.');
+        }
+        if (typeof a.width === 'number' && typeof a.height === 'number' && (a.width < 320 || a.height < 320)) {
+          push('dimensions', 'Both video sides must be at least 320px.');
+        }
+      }
+    }
+
+    const checkCopy = (field, val, min, max, required) => {
+      if (val === undefined || val === null || String(val).trim() === '') {
+        if (required) push(field, `Required for ${format} creatives.`);
+        return;
+      }
+      const s = String(val).trim();
+      if (/[<>]/.test(s)) push(field, 'Must be plain text without HTML tags.');
+      if (s.length < min || s.length > max) push(field, `Must be ${min}-${max} characters (got ${s.length}).`);
+    };
+
+    const requireCopy = format === 'native';
+    const allowCopy = format === 'native' || format === 'rewarded' || format === 'interstitial';
+    if (allowCopy) {
+      checkCopy('brand_name', a.brand_name, 2, 50, requireCopy);
+      checkCopy('headline', a.headline, 2, 70, requireCopy);
+      checkCopy('body', a.body, 10, 180, requireCopy);
+      checkCopy('cta_label', a.cta_label, 2, 28, requireCopy);
+    }
+  });
+
+  return { valid: issues.length === 0, issues };
+}
+
+// ---------------------------------------------------------------------------
+// MCP Prompts — guided integration & advertiser asset playbooks.
+// ---------------------------------------------------------------------------
+
+const FRAMEWORK_ENUM = ['html', 'react', 'nextjs', 'vue', 'vanilla'];
 const FORMAT_ENUM = ['banner', 'interstitial', 'rewarded', 'audio', 'native'];
 
 export const PROMPTS = [
   {
     name: 'integrate_naija_ads',
     description:
-      'End-to-end playbook for an AI coding agent to add a Naija Ads format to an existing app: install, initialize, scaffold, lint, and test — without violating any SDK invariant.',
+      'End-to-end playbook for an AI coding agent to add a Naija Ads format to an existing app: install, initialize, scaffold (<naija-ad> or ads.mount()), lint, and test.',
     arguments: [
       { name: 'framework', description: `Target framework: ${FRAMEWORK_ENUM.join(', ')}.`, required: false },
       { name: 'format', description: `Ad format to integrate: ${FORMAT_ENUM.join(', ')}.`, required: false },
@@ -289,18 +483,23 @@ export const PROMPTS = [
       { name: 'error_code', description: 'NaijaAdsError.code if one surfaced (e.g. no_fill, invalid_render_token, out_of_order).', required: false },
     ],
   },
+  {
+    name: 'generate_campaign_assets',
+    description:
+      'Guided playbook for an advertiser AI agent to produce a complete, compliant set of Naija Ads creatives (2x retina banners, native cards, or 30s/60s video + companion/End Card copy) ready to upload.',
+    arguments: [
+      { name: 'brand_name', description: 'Advertiser brand name.', required: false },
+      { name: 'offer', description: 'What is being promoted.', required: false },
+      { name: 'format', description: `Campaign format: ${FORMAT_ENUM.join(', ')}.`, required: false },
+      { name: 'destination_url', description: 'Landing page URL (https://...).', required: false },
+    ],
+  },
 ];
 
 function pick(value, allowed, fallback) {
   return allowed.includes(value) ? value : fallback;
 }
 
-/**
- * Builds the messages for a prompts/get call. Returns { description, messages }
- * or null for an unknown prompt name. Arguments are optional; sensible,
- * test-mode-safe defaults keep the generated plan compliant even when the
- * caller supplies nothing.
- */
 export function buildPrompt(name, args = {}) {
   if (name === 'integrate_naija_ads') {
     const framework = pick(args.framework, FRAMEWORK_ENUM, 'react');
@@ -311,34 +510,29 @@ export function buildPrompt(name, args = {}) {
     const spec = FORMAT_SPECS[format];
     const rewardStep =
       format === 'rewarded'
-        ? '\n6. **Server-verify the reward.** The browser can NEVER grant a reward. On `outcome.status === "confirmed"`, send `outcome.rewardToken` to YOUR game server, which calls `POST /v1/rewards/verify` (Bearer SDK secret, server-to-server) before crediting the player. Early dismissal grants nothing (AGENTS.md §4.7).'
+        ? '\n6. **Server-verify the reward.** The browser can NEVER grant a reward. On `outcome.status === "confirmed" && outcome.rewardToken`, send `outcome.rewardToken` to YOUR backend, which calls `POST /v1/rewards/verify` (Bearer SDK secret) before crediting the player. The SDK unlocks reward claim at 50% watched and shows the End Card.'
         : '';
     const companionStep =
       format === 'audio'
-        ? '\n6. **Render the companion banner.** Audio carries a required companion banner; `audio_started`/`audio_completed` are analytics-only (no reward, no money). Pause before the end claims no completion.'
+        ? '\n6. **Render the companion banner.** Audio carries a required companion banner; `audio_started`/`audio_completed` are analytics-only.'
         : '';
 
-    const text = `You are integrating the **naija-ads-web-sdk** (${format} format, ${framework}) into an existing app.
-Follow these steps in order and do not skip the invariants — a PR that violates them is rejected.
+    const text = `You are integrating **naija-ads-web-sdk v0.4** (${format} format, ${framework}) into an existing app.
+Follow these steps in order and do not skip the invariants:
 
-**Non-negotiable invariants (AGENTS.md §4):**
+**Non-negotiable invariants:**
 - Server decides everything: no client pricing, auction, targeting, or reward logic.
-- \`APP_ID\` and \`placement_id\` are the only identifiers and are PUBLIC — never put an SDK secret in browser code, the bundle, or committed config.
-- Impression is attested only after the creative paints; errors/timeouts send no impression.
-- Events are ordered (impression before click/media) and retried with the SAME \`event_id\`.
-- Open the server-issued \`click_url\` exactly — never build, wrap, or redirect it.
-- Default to \`mode: "test"\`; it runs the identical flow but never bills or earns.
+- \`APP_ID\` and \`placement_id\` are PUBLIC — never put an SDK secret in browser code.
+- Prefer \`ads.mount()\` or \`<naija-ad>\` for inline formats (zero size-guessing, auto light/dark theme, graceful collapse on \`no_fill\`) and \`ads.preloadInterstitial()\` / \`ads.preloadRewarded()\` for full-screen formats.
+- Default to \`mode: "test"\` during development.
 
 **Steps:**
 1. **Install:** \`npm install naija-ads-web-sdk\` (zero runtime deps; ESM + IIFE builds).
-2. **Confirm the format rules** by calling the \`get_format_specs\` tool with \`format: "${format}"\`. Current floor: ₦${spec.floor_cpm_ngn}/CPM. Viewability: ${spec.viewability}.
-3. **Scaffold the code** by calling the \`generate_sdk_integration\` tool with \`{ framework: "${framework}", format: "${format}", app_id: "${appId}", placement_id: "${placementId}", mode: "test" }\`, then adapt the returned snippet to the app's component/scene structure.
-4. **Wire cleanup:** call \`ad.destroy()\` / \`ads.destroyAll()\` on unmount or scene exit so timers, observers, and overlays are released.
-5. **Lint before committing:** pass your final code to the \`lint_sdk_integration\` tool and resolve every \`error\`-severity finding.${rewardStep}${companionStep}
-${format === 'rewarded' || format === 'audio' ? '7' : '6'}. **Verify wiring live:** call the \`test_ad_request\` tool with \`{ app_id: "${appId}", placement_id: "${placementId}", ad_type: "${format}" }\` (forced \`mode: "test"\`) and confirm a \`fill\`/\`no_fill\` response — a clear \`no_fill\` reason means the pipe works; an error code means the app/placement is misconfigured.
-${format === 'rewarded' || format === 'audio' ? '8' : '7'}. **Handle no-fill gracefully:** catch \`NaijaAdsError\` with \`code === "no_fill"\` and keep the slot clean rather than showing a broken box.
-
-For the full wire protocol, theming guardrails, and error taxonomy, read the \`naija-ads://sdk-design\` resource.`;
+2. **Confirm format specs:** call \`get_format_specs\` with \`format: "${format}"\`. Floor: ₦${spec.floor_cpm_ngn}/CPM. Viewability: ${spec.viewability}.
+3. **Scaffold code:** call \`generate_sdk_integration\` with \`{ framework: "${framework}", format: "${format}", app_id: "${appId}", placement_id: "${placementId}", mode: "test", theme_mode: "auto" }\`.
+4. **Wire cleanup:** call \`slot.destroy()\` / \`ads.destroyAll()\` on unmount.
+5. **Lint before committing:** call \`lint_sdk_integration\` and resolve every \`error\` finding.${rewardStep}${companionStep}
+${format === 'rewarded' || format === 'audio' ? '7' : '6'}. **Verify wiring live:** call \`test_ad_request\` with \`{ app_id: "${appId}", placement_id: "${placementId}", ad_type: "${format}" }\`.`;
 
     return {
       description: `Integrate the ${format} format with ${framework} (test mode).`,
@@ -354,21 +548,36 @@ For the full wire protocol, theming guardrails, and error taxonomy, read the \`n
 - Symptom: ${symptom}
 - NaijaAdsError.code: ${errorCode}
 
-Work the error taxonomy before guessing:
-- \`no_fill\` — NOT an error; no campaign matched. Confirm the \`reason\`; keep the slot clean. Expected often in \`test\`/low inventory.
-- \`unknown_placement\` / \`format_mismatch\` — \`app_id\`/\`placement_id\` wrong, or \`ad_type\` ≠ how the placement was created. Verify against the dashboard.
-- \`invalid_render_token\` / \`unknown_impression\` — the rendered creative wasn't the served one, or the ad expired (~10 min). Load a fresh ad and render exactly what the server returned.
-- \`out_of_order\` — a click/media event fired before the impression was accepted. Wait for the \`"impression"\` event first.
-- \`duplicate_impression\` — a single-use render token was replayed. Load a fresh ad instead of re-showing.
-- \`click_too_fast\` — click landed faster than a human could; genuine clicks after a short delay are fine.
-- \`rate_limited\` — respect \`retryAfterMs\` from the Retry-After header before retrying.
-- \`network\` / \`retry\` / \`temporarily_unavailable\` — transient; retry with the SAME \`event_id\`.
-- Silent / nothing paints — a failed media decode sends no impression by design (fail-closed). Check the console with \`debug: true\` in the config.
+Check error codes before guessing:
+- \`no_fill\` — Normal; no campaign matched. \`ads.mount()\` collapses automatically; otherwise keep the slot clean.
+- \`unknown_placement\` / \`format_mismatch\` — \`app_id\`/\`placement_id\` wrong or \`ad_type\` ≠ placement format.
+- \`invalid_render_token\` / \`unknown_impression\` — Expired (~10 min) or mismatched creative; reload fresh.
+- \`out_of_order\` — Click/media fired before impression was accepted.
+- \`click_too_fast\` — Click landed faster than human latency.
 
-Then: (1) call \`lint_sdk_integration\` on the integration code to catch structural mistakes, and (2) call \`test_ad_request\` with the app/placement/format to confirm the request pipe independently of rendering. Reference the \`naija-ads://sdk-design\` resource for the full error list.`;
+Call \`lint_sdk_integration\` on the code, then \`test_ad_request\` to verify the request pipe independently.`;
 
     return {
       description: 'Diagnose a Naija Ads integration issue from a symptom or error code.',
+      messages: [{ role: 'user', content: { type: 'text', text } }],
+    };
+  }
+
+  if (name === 'generate_campaign_assets') {
+    const format = pick(args.format, FORMAT_ENUM, 'banner');
+    const brandName = typeof args.brand_name === 'string' && args.brand_name ? args.brand_name : 'Your Brand';
+    const offer = typeof args.offer === 'string' && args.offer ? args.offer : 'Your main product offer';
+    const destinationUrl = typeof args.destination_url === 'string' && args.destination_url ? args.destination_url : 'https://yourbusiness.ng';
+    const text = `You are creating a production-ready Naija Ads creative kit for **${brandName}** (${format} format).
+
+**Steps:**
+1. Call \`get_advertiser_creative_brief\` with \`{ format: "${format}", brand_name: "${brandName}", offer: "${offer}", destination_url: "${destinationUrl}" }\` to get exact pixel dimensions (2x retina), copy budgets, safe zones, and encoding flags.
+2. Design or generate the requested visual/video assets and plain-text companion copy (headline 2-70 chars, about 10-180 chars, CTA 2-28 chars).
+3. Before exporting or uploading, call \`validate_creative_manifest\` with your planned assets and fix every reported issue.
+4. Deliver the files + copy summary so the advertiser can drop them straight into the Naija Ads Campaign Studio (or upload 1 master image into Smart Resize Studio).`;
+
+    return {
+      description: `Generate a compliant Naija Ads ${format} creative kit for ${brandName}.`,
       messages: [{ role: 'user', content: { type: 'text', text } }],
     };
   }
