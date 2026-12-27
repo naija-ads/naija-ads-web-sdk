@@ -25,7 +25,7 @@ export function resolveVideoCardCopy(creative: Creative | undefined, test: boole
       brandName: '9ja Ads Demo',
       headline: format === 'rewarded' ? 'Rewarded Video + End Card' : 'Interstitial Video + End Card',
       about: 'Interactive sponsor bar during playback and a high-converting End Card when finished.',
-      ctaLabel: 'Learn more',
+      ctaLabel: 'Visit',
     };
   }
   const card = creative?.videoCard;
@@ -36,7 +36,7 @@ export function resolveVideoCardCopy(creative: Creative | undefined, test: boole
       brandName: 'Sponsored',
       headline: 'Visit advertiser',
       about: 'Tap below to explore this offer.',
-      ctaLabel: 'Learn more',
+      ctaLabel: 'Visit',
       posterUrl: creative.posterUrl,
     };
   }
@@ -44,7 +44,7 @@ export function resolveVideoCardCopy(creative: Creative | undefined, test: boole
     brandName: card?.brandName ?? 'Sponsored',
     headline: card?.headline ?? card?.brandName ?? 'Sponsored offer',
     about: card?.body ?? '',
-    ctaLabel: card?.ctaLabel ?? 'Learn more',
+    ctaLabel: card?.ctaLabel ?? 'Visit',
     iconUrl: creative?.iconUrl,
     posterUrl: creative?.posterUrl,
   };
