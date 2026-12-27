@@ -1,2 +1,2 @@
 /** SDK version, reported in User-Agent-ish diagnostics and the bundle banner. */
-export const VERSION = '0.4.2';
+export const VERSION = '0.5.0';

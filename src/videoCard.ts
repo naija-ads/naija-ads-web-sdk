@@ -8,7 +8,7 @@
  *    and the user clicks "Claim reward").
  */
 import { el } from './render';
-import type { Creative } from './types';
+import type { Creative, VideoCompanionPosition, VideoEndCardPosition } from './types';
 
 export interface VideoCardCopy {
   brandName: string;
@@ -66,13 +66,22 @@ export function appendAmbientBackdrop(overlay: HTMLElement, posterUrl?: string):
   overlay.appendChild(grad);
 }
 
-/** Builds the docked bottom companion CTA bar shown during video playback. */
+/** Builds the docked or floating companion CTA bar shown during video playback. */
 export function buildCompanionBar(
   copy: VideoCardCopy,
   canClick: boolean,
   onCtaClick: () => void,
+  position: VideoCompanionPosition = 'bottom',
 ): HTMLElement {
-  const wrap = el('div', 'naija-companion-wrap');
+  const wrapClass =
+    position === 'top'
+      ? 'naija-companion-wrap naija-companion-top'
+      : position === 'floating-left'
+        ? 'naija-companion-wrap naija-companion-float-left'
+        : position === 'floating-right'
+          ? 'naija-companion-wrap naija-companion-float-right'
+          : 'naija-companion-wrap';
+  const wrap = el('div', wrapClass);
   const bar = el('div', 'naija-companion-bar');
 
   if (copy.iconUrl) {
@@ -119,10 +128,17 @@ export function buildEndCard(opts: {
   badgeText: string;
   doneLabel: string;
   canClick: boolean;
+  position?: VideoEndCardPosition;
   onCtaClick: () => void;
   onDone: () => void;
 }): HTMLElement {
-  const wrap = el('div', 'naija-endcard-wrap');
+  const wrapCls =
+    opts.position === 'bottom-sheet'
+      ? 'naija-endcard-wrap naija-endcard-bottom-sheet'
+      : opts.position === 'top-sheet'
+        ? 'naija-endcard-wrap naija-endcard-top-sheet'
+        : 'naija-endcard-wrap';
+  const wrap = el('div', wrapCls);
   const card = el('section', 'naija-endcard');
   card.setAttribute('aria-label', `${opts.copy.brandName} end card`);
 

@@ -1,17 +1,38 @@
 /**
- * Audio / Song Ad player with card and ambient (in-game radio) modes,
- * track metadata, volume/ducking controls, and quartile telemetry (ADR 0019, ADR 0026).
+ * Audio / Song Ad player with native layout presets ('card' | 'ambient' | 'pill' | 'strip' | 'split'),
+ * viewport docking ('inline' | 'top-bar' | 'bottom-bar' | 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right'),
+ * control & companion positioning, track metadata, volume/ducking, and quartile telemetry (ADR 0019, ADR 0026).
  */
 import type { AdDeps } from './base';
 import { BaseAd } from './base';
 import { NaijaAdsError } from './errors';
 import { createSurface, el, parseSize, waitForPaint } from './render';
 import type { AdTheme } from './theme';
-import type { AudioPlaybackMode, TrackInfo } from './types';
+import type {
+  AudioDockPosition,
+  AudioLayout,
+  AudioPlaybackMode,
+  AudioUILayout,
+  TrackInfo,
+} from './types';
+
+export interface AudioAssetSnapshot {
+  title?: string;
+  artist?: string;
+  genre?: string;
+  mood?: string;
+  isExplicit: boolean;
+  companionUrl?: string;
+  companionSize?: string;
+  durationMs?: number;
+  clickUrl: string | null;
+  test: boolean;
+}
 
 export interface AudioOptions {
+  /** Container element for inline audio (optional when `ui.position` docks to the viewport). */
   container?: HTMLElement;
-  /** 'card' (default inline player + full companion) or 'ambient' (compact now-playing pill for games/music apps). */
+  /** Back-compat shorthand: 'card' (default) or 'ambient'. Overridden by `ui.layout` when set. */
   playbackMode?: AudioPlaybackMode;
   /** Initial volume 0..1. Default 1. */
   volume?: number;
@@ -19,6 +40,8 @@ export interface AudioOptions {
   muted?: boolean;
   /** Design-token theme matching the host app (ADR 0027 Tier 1). */
   theme?: AdTheme;
+  /** Native UI layout & viewport-docking configuration. */
+  ui?: AudioUILayout;
   testAudioDurationMs?: number;
 }
 
@@ -27,9 +50,38 @@ const MIN_TEST_DURATION_MS = 10;
 const MAX_TEST_DURATION_MS = 60_000;
 const TICK_MS = 50;
 
+function applyDockStyle(host: HTMLElement, position: AudioDockPosition, offset?: { x?: number; y?: number }): void {
+  const x = Math.max(0, Math.round(offset?.x ?? 12));
+  const y = Math.max(0, Math.round(offset?.y ?? 12));
+  if (position === 'top-bar') {
+    host.style.top = `max(${y}px, env(safe-area-inset-top))`;
+    host.style.left = `${x}px`;
+    host.style.right = `${x}px`;
+    host.style.maxWidth = 'none';
+  } else if (position === 'bottom-bar') {
+    host.style.bottom = `max(${y}px, env(safe-area-inset-bottom))`;
+    host.style.left = `${x}px`;
+    host.style.right = `${x}px`;
+    host.style.maxWidth = 'none';
+  } else if (position === 'top-left') {
+    host.style.top = `max(${y}px, env(safe-area-inset-top))`;
+    host.style.left = `max(${x}px, env(safe-area-inset-left))`;
+  } else if (position === 'top-right') {
+    host.style.top = `max(${y}px, env(safe-area-inset-top))`;
+    host.style.right = `max(${x}px, env(safe-area-inset-right))`;
+  } else if (position === 'bottom-left') {
+    host.style.bottom = `max(${y}px, env(safe-area-inset-bottom))`;
+    host.style.left = `max(${x}px, env(safe-area-inset-left))`;
+  } else if (position === 'bottom-right') {
+    host.style.bottom = `max(${y}px, env(safe-area-inset-bottom))`;
+    host.style.right = `max(${x}px, env(safe-area-inset-right))`;
+  }
+}
+
 export class AudioAd extends BaseAd {
   private readonly testAudioDurationMs: number;
-  private readonly playbackMode: AudioPlaybackMode;
+  private readonly layout: AudioLayout;
+  private readonly ui: AudioUILayout;
   private readonly theme?: AdTheme;
   private baseVolume: number;
   private duckFactor = 1;
@@ -49,7 +101,9 @@ export class AudioAd extends BaseAd {
     const configured = options.testAudioDurationMs ?? DEFAULT_TEST_DURATION_MS;
     const requested = Number.isFinite(configured) ? configured : DEFAULT_TEST_DURATION_MS;
     this.testAudioDurationMs = Math.min(MAX_TEST_DURATION_MS, Math.max(MIN_TEST_DURATION_MS, requested));
-    this.playbackMode = options.playbackMode === 'ambient' ? 'ambient' : 'card';
+    this.ui = options.ui ?? {};
+    const fallbackLayout: AudioLayout = options.playbackMode === 'ambient' ? 'ambient' : 'card';
+    this.layout = this.ui.layout ?? fallbackLayout;
     this.theme = options.theme;
     const vol = options.volume ?? 1;
     this.baseVolume = Number.isFinite(vol) ? Math.min(1, Math.max(0, vol)) : 1;
@@ -59,6 +113,22 @@ export class AudioAd extends BaseAd {
   /** Optional song/track metadata returned by the server (ADR 0026). */
   get track(): TrackInfo | undefined {
     return this.creative?.track;
+  }
+
+  /** Read-only snapshot of served audio & companion assets. */
+  get assets(): AudioAssetSnapshot {
+    return {
+      title: this.track?.title,
+      artist: this.track?.artist,
+      genre: this.track?.genre,
+      mood: this.track?.mood,
+      isExplicit: this.track?.isExplicit === true,
+      companionUrl: this.creative?.companionUrl,
+      companionSize: this.creative?.companionSize,
+      durationMs: this.creative?.durationMs,
+      clickUrl: this.clickUrl,
+      test: this.test,
+    };
   }
 
   /** Programmatically start playback (must be called inside a user gesture on mobile browsers). */
@@ -122,19 +192,29 @@ export class AudioAd extends BaseAd {
     }
   }
 
-  async show(container: HTMLElement): Promise<void> {
+  async show(container?: HTMLElement): Promise<void> {
     if (this.destroyed) throw new NaijaAdsError('destroyed', 'This audio ad was destroyed. Load a new one.');
     this.assertFresh();
     if (this.shown) throw new NaijaAdsError('invalid_config', 'This audio response was already shown. Load a new one.');
+
+    const dockPos = this.ui.position ?? 'inline';
+    const isDocked = dockPos !== 'inline';
+    if (!isDocked && !container) {
+      throw new NaijaAdsError('invalid_config', 'Inline audio requires a container element (or set ui.position to a viewport dock like "bottom-right").');
+    }
     this.shown = true;
 
-    const surface = createSurface('inline', 'audio', this.theme);
+    const surface = createSurface(isDocked ? 'docked' : 'inline', 'audio', this.theme);
+    if (isDocked) {
+      applyDockStyle(surface.host, dockPos, this.ui.offset);
+      surface.host.dataset.dockPosition = dockPos;
+    }
     try {
-      const built = this.playbackMode === 'ambient' ? this.buildAmbientShell() : this.buildCardShell();
+      const built = this.buildLayoutShell();
       surface.root.appendChild(built.node);
       this.host?.remove();
       this.host = surface.host;
-      container.appendChild(surface.host);
+      (isDocked ? document.body : container!).appendChild(surface.host);
       await waitForPaint(built.paintTarget);
       await this.sendImpression();
       this.startViewability(
@@ -165,19 +245,64 @@ export class AudioAd extends BaseAd {
     this.onDestroy?.();
   }
 
+  private ctaText(): string {
+    return this.ui.ctaLabel?.trim() || 'Visit';
+  }
+
+  private buildLayoutShell(): { node: HTMLElement; paintTarget: HTMLElement } {
+    switch (this.layout) {
+      case 'ambient':
+        return this.buildCompactShell('naija-audio-ambient', true);
+      case 'pill':
+        return this.buildCompactShell('naija-audio-pill', true);
+      case 'strip':
+        return this.buildCompactShell('naija-audio-strip', false);
+      case 'split':
+        return this.buildSplitShell();
+      case 'card':
+      default:
+        return this.buildCardShell();
+    }
+  }
+
   private buildCardShell(): { node: HTMLElement; paintTarget: HTMLElement } {
-    const card = el('div', 'naija-audio');
+    const compPos = this.ui.companionPosition ?? 'top';
+    const cls = compPos === 'bottom' ? 'naija-audio naija-audio-col-reverse' : 'naija-audio';
+    const card = el('div', cls);
     card.setAttribute('aria-label', this.test ? 'Test sponsored audio' : 'Sponsored audio');
     const companion = this.buildCompanion();
     card.appendChild(companion.node);
     const meta = this.buildTrackMeta();
     if (meta) card.appendChild(meta);
-    card.appendChild(this.test ? this.buildTestControls() : this.buildLiveControls());
+    card.appendChild(this.test ? this.buildTestControls(false) : this.buildLiveControls(false));
     return { node: card, paintTarget: companion.paintTarget };
   }
 
-  private buildAmbientShell(): { node: HTMLElement; paintTarget: HTMLElement } {
-    const bar = el('div', 'naija-audio-ambient');
+  private buildSplitShell(): { node: HTMLElement; paintTarget: HTMLElement } {
+    const compPos = this.ui.companionPosition ?? 'left';
+    const cls = compPos === 'right' ? 'naija-audio-split naija-audio-reverse' : 'naija-audio-split';
+    const split = el('div', cls);
+    split.setAttribute('aria-label', this.test ? 'Test sponsored audio' : 'Sponsored audio');
+
+    const mediaWrap = el('div', 'naija-audio-split-media');
+    const companion = this.buildCompanion();
+    mediaWrap.appendChild(companion.node);
+
+    const body = el('div', 'naija-audio-split-body');
+    const meta = this.buildTrackMeta() ?? this.buildFallbackMeta();
+    body.appendChild(meta);
+    body.appendChild(this.test ? this.buildTestControls(false) : this.buildLiveControls(false));
+
+    split.append(mediaWrap, body);
+    return { node: split, paintTarget: companion.paintTarget };
+  }
+
+  private buildCompactShell(
+    className: string,
+    compactControls: boolean,
+  ): { node: HTMLElement; paintTarget: HTMLElement } {
+    const reverse = this.ui.controlsAlign === 'right';
+    const bar = el('div', className);
     bar.setAttribute('aria-label', this.test ? 'Test sponsored radio track' : 'Sponsored audio track');
 
     const thumb = el('div', 'naija-audio-thumb');
@@ -200,6 +325,27 @@ export class AudioAd extends BaseAd {
       paintTarget = img;
     }
 
+    const meta = this.buildFallbackMeta();
+    const controls = this.test ? this.buildTestControls(compactControls) : this.buildLiveControls(compactControls);
+
+    let cta: HTMLButtonElement | null = null;
+    if (this.test || this.clickUrl) {
+      cta = el('button', 'naija-audio-cta');
+      cta.type = 'button';
+      cta.textContent = this.ctaText();
+      cta.setAttribute('aria-label', this.test ? 'Open test sponsored link' : 'Open sponsored track link');
+      cta.addEventListener('click', () => this.handleClick());
+    }
+
+    if (reverse) {
+      bar.append(thumb, meta, ...(cta ? [cta] : []), controls);
+    } else {
+      bar.append(thumb, controls, meta, ...(cta ? [cta] : []));
+    }
+    return { node: bar, paintTarget };
+  }
+
+  private buildFallbackMeta(): HTMLElement {
     const meta = el('div', 'naija-audio-meta');
     const title = el('p', 'naija-audio-title');
     title.textContent = this.track?.title ?? (this.test ? 'Test Sponsored Track' : 'Sponsored Audio');
@@ -207,19 +353,7 @@ export class AudioAd extends BaseAd {
     const artist = this.track?.artist ?? 'Naija Ads';
     sub.textContent = `${artist} · ${this.test ? 'Test ad' : 'Sponsored'}`;
     meta.append(title, sub);
-
-    const controls = this.test ? this.buildTestControls(true) : this.buildLiveControls(true);
-    bar.append(thumb, meta, controls);
-
-    if (this.test || this.clickUrl) {
-      const cta = el('button', 'naija-audio-cta');
-      cta.type = 'button';
-      cta.textContent = 'Listen';
-      cta.setAttribute('aria-label', this.test ? 'Open test sponsored link' : 'Open sponsored track link');
-      cta.addEventListener('click', () => this.handleClick());
-      bar.appendChild(cta);
-    }
-    return { node: bar, paintTarget };
+    return meta;
   }
 
   private buildTrackMeta(): HTMLElement | null {
@@ -278,8 +412,8 @@ export class AudioAd extends BaseAd {
   }
 
   private buildLiveControls(compact = false): HTMLElement {
+    const row = el('div', this.ui.controlsAlign === 'right' ? 'naija-audio-row naija-audio-reverse' : 'naija-audio-row');
     if (!this.creative) throw new NaijaAdsError('unknown_error', 'Live fill did not include a creative.');
-    const row = el('div', 'naija-audio-row');
     const button = el('button', 'naija-audio-btn');
     button.type = 'button';
     button.setAttribute('aria-label', 'Play sponsored audio');
@@ -352,7 +486,7 @@ export class AudioAd extends BaseAd {
   }
 
   private buildTestControls(compact = false): HTMLElement {
-    const row = el('div', 'naija-audio-row');
+    const row = el('div', this.ui.controlsAlign === 'right' ? 'naija-audio-row naija-audio-reverse' : 'naija-audio-row');
     const button = el('button', 'naija-audio-btn');
     button.type = 'button';
     button.setAttribute('aria-label', 'Play test ad');

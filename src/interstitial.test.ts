@@ -152,4 +152,99 @@ describe('InterstitialAd', () => {
     await expect(ad.show()).rejects.toMatchObject({ code: 'expired' });
     expect(document.querySelector('[data-naija-ads="interstitial"]')).toBeNull();
   });
+
+  it('supports native inline presentation inside a developer container with layout presets and assets snapshot', async () => {
+    const fetchMock = stubFetch({
+      fill: true, test: false, impression_id: 'imp_inline_1', ad_type: 'interstitial', expires_in: 600,
+      creative: {
+        kind: 'video',
+        mime_type: 'video/mp4',
+        url: 'http://cdn/inline.mp4',
+        duration_ms: 15_000,
+        skip_after_ms: 5_000,
+        poster_url: 'http://cdn/poster.jpg',
+        video_card: {
+          brand_name: 'Lagos Express',
+          headline: 'Same-day delivery',
+          body: 'Across mainland and island.',
+        },
+      },
+      click_url: 'https://lagosexpress.ng',
+      render_token: 'tok_inline',
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+
+    const ad = await getInitialized().loadInterstitial('pl_int', {
+      container: slot,
+      theme: { mode: 'dark', accentColor: '#008751' },
+      ui: { presentation: 'inline', inlineLayout: 'split', aspectRatio: '16 / 9' },
+    });
+    expect(ad.assets.brandName).toBe('Lagos Express');
+    expect(ad.assets.ctaLabel).toBe('Visit');
+
+    const pending = ad.show();
+    await flush();
+
+    const host = slot.querySelector<HTMLElement>('[data-naija-ads="interstitial"]');
+    expect(host).toBeTruthy();
+    expect(host?.dataset.display).toBe('inline');
+    const root = getRenderRootForTests(host!)!;
+    expect(root.querySelector('.naija-video-inline-split')).toBeTruthy();
+    expect(root.querySelector('.naija-native-cta')?.textContent).toBe('Visit ↗');
+
+    const video = root.querySelector('video') as HTMLVideoElement;
+    video.dispatchEvent(new Event('loadeddata'));
+    await flush();
+    video.dispatchEvent(new Event('ended'));
+    await until(() => eventBodies(fetchMock as never).some((b) => b.event_type === 'video_completed'));
+
+    const doneBtn = root.querySelector<HTMLButtonElement>('.naija-video-inline-close')!;
+    expect(doneBtn.textContent).toBe('Continue');
+    expect(doneBtn.disabled).toBe(false);
+    doneBtn.click();
+    await pending;
+    expect(slot.querySelector('[data-naija-ads="interstitial"]')).toBeNull();
+  });
+
+  it('positions full-screen HUD, companion bar, and End Card per ui options', async () => {
+    stubFetch({
+      fill: true, test: false, impression_id: 'imp_pos', ad_type: 'interstitial', expires_in: 600,
+      creative: {
+        kind: 'video',
+        mime_type: 'video/mp4',
+        url: 'http://cdn/vid.mp4',
+        duration_ms: 10_000,
+        video_card: { brand_name: 'KoloPay', headline: 'Instant payouts' },
+      },
+      click_url: 'https://kolopay.ng',
+      render_token: 'tok_pos',
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+
+    const ad = await getInitialized().loadInterstitial('pl_int', {
+      ui: {
+        hudPosition: 'bottom',
+        hudAlign: 'right',
+        companionPosition: 'floating-left',
+        endCardPosition: 'bottom-sheet',
+      },
+    });
+    const pending = ad.show();
+    await flush();
+
+    const root = overlayRoot('interstitial');
+    expect(root.querySelector('.naija-hud-bottom')).toBeTruthy();
+    expect(root.querySelector('.naija-hud-right')).toBeTruthy();
+    expect(root.querySelector('.naija-companion-float-left')).toBeTruthy();
+
+    const video = root.querySelector('video') as HTMLVideoElement;
+    video.dispatchEvent(new Event('loadeddata'));
+    video.dispatchEvent(new Event('ended'));
+    await until(() => Boolean(root.querySelector('.naija-endcard-bottom-sheet')));
+    root.querySelector<HTMLButtonElement>('.naija-endcard-done')!.click();
+    await pending;
+  });
 });

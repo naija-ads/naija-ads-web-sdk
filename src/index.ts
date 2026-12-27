@@ -1,8 +1,8 @@
 /**
- * Naija Ads Web SDK v0.4 — public surface:
+ * Naija Ads Web SDK v0.5 — public surface:
  *   NaijaAds.initialize({ appId, baseUrl?, mode?, theme? })
  *   NaijaAds.createAds({ appId, ... })
- *   ads.mount(containerOrSelector, { placementId, format, ... })   // zero-guesswork inline mount
+ *   ads.mount(containerOrSelector, { placementId, format, ... })   // zero-guesswork inline/docked mount (banner, native, audio, video)
  *   defineNaijaAdElement()                                         // declarative <naija-ad> element
  *   ads.loadBanner / loadNative / loadAudio / loadInterstitial / loadRewarded
  *   ads.preloadInterstitial / preloadRewarded                      // AdMob-style preload (null on no_fill)
@@ -50,7 +50,12 @@ export type {
   AdMode,
   AdResponse,
   AdType,
+  AudioCompanionPosition,
+  AudioControlsAlign,
+  AudioDockPosition,
+  AudioLayout,
   AudioPlaybackMode,
+  AudioUILayout,
   BannerLayout,
   BannerScaling,
   Creative,
@@ -61,12 +66,19 @@ export type {
   RewardResult,
   TrackInfo,
   VideoCard,
+  VideoCompanionPosition,
+  VideoEndCardPosition,
+  VideoHudAlign,
+  VideoHudPosition,
+  VideoInlineLayout,
+  VideoPresentation,
+  VideoUILayout,
   ViewportOrientation,
 } from './types';
 export type { BannerAd, BannerCreativeSnapshot, BannerCustomRenderer, BannerOptions } from './banner';
-export type { AudioAd, AudioOptions } from './audio';
+export type { AudioAd, AudioAssetSnapshot, AudioOptions } from './audio';
 export type { NativeAd, NativeAssetSnapshot, NativeOptions };
-export type { InterstitialAd, InterstitialOptions, InterstitialOutcome } from './interstitial';
+export type { InterstitialAd, InterstitialOptions, InterstitialOutcome, VideoAssetSnapshot } from './interstitial';
 export type { RewardOutcome, RewardedAd, RewardedOptions } from './rewarded';
 export type { InlineAdFormat, MountedAd, MountedInstance, MountOptions };
 
@@ -92,8 +104,8 @@ export interface NaijaAdsConfig {
 
 export interface NaijaAds {
   readonly sessionId: string;
-  /** Zero-guesswork drop-in inline mount (auto-measures, auto-themes, collapses cleanly on no_fill). */
-  mount(target: HTMLElement | string, options: MountOptions): MountedAd;
+  /** Zero-guesswork drop-in inline/docked mount (auto-measures, auto-themes, collapses cleanly on no_fill). */
+  mount(target: HTMLElement | string | null, options: MountOptions): MountedAd;
   loadBanner(placementId: string, options?: BannerOptions): Promise<BannerAd>;
   loadInterstitial(placementId: string, options?: InterstitialOptions): Promise<InterstitialAd>;
   loadRewarded(placementId: string, options?: RewardedOptions): Promise<RewardedAd>;
@@ -191,7 +203,7 @@ class Impl implements NaijaAds {
     return { ...this.defaultTheme, ...slotTheme };
   }
 
-  mount(target: HTMLElement | string, options: MountOptions): MountedAd {
+  mount(target: HTMLElement | string | null, options: MountOptions): MountedAd {
     return mountSlot(this, target, options);
   }
 
@@ -298,7 +310,9 @@ class Impl implements NaijaAds {
     const ad = new AudioAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
     adRef = ad;
     this.ads.add(ad);
-    if (options.container) await ad.show(options.container);
+    if (options.container || (options.ui?.position && options.ui.position !== 'inline')) {
+      await ad.show(options.container);
+    }
     return ad;
   }
 

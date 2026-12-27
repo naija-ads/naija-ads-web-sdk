@@ -14,6 +14,59 @@ export type BannerScaling = 'fixed' | 'fluid';
 export type NativeLayout = 'card' | 'compact' | 'tile';
 export type AudioPlaybackMode = 'card' | 'ambient';
 
+/** Presentation & positioning controls for Video ads (Interstitial & Rewarded). */
+export type VideoPresentation = 'fullscreen' | 'inline';
+export type VideoInlineLayout = 'card' | 'overlay' | 'split' | 'compact';
+export type VideoHudPosition = 'top' | 'bottom';
+export type VideoHudAlign = 'split' | 'left' | 'right';
+export type VideoCompanionPosition = 'bottom' | 'top' | 'floating-left' | 'floating-right' | 'hidden';
+export type VideoEndCardPosition = 'center' | 'bottom-sheet' | 'top-sheet';
+
+export interface VideoUILayout {
+  /** Render full-screen overlay (default) or inline inside the developer's own container. */
+  presentation?: VideoPresentation;
+  /** Layout when rendered inline inside a container ('card' | 'overlay' | 'split' | 'compact'). Default 'card'. */
+  inlineLayout?: VideoInlineLayout;
+  /** Aspect ratio when rendered inline (e.g. '16/9', '4/5', '1/1'). Default '16/9'. */
+  aspectRatio?: string;
+  /** Vertical placement of the HUD bar (Sponsored + Skip/Reward + Close). Default 'top'. */
+  hudPosition?: VideoHudPosition;
+  /** Horizontal arrangement of the HUD bar ('split' | 'left' | 'right'). Default 'split'. */
+  hudAlign?: VideoHudAlign;
+  /** Placement of the companion sponsor CTA bar during playback. Default 'bottom'. */
+  companionPosition?: VideoCompanionPosition;
+  /** Post-video End Card placement ('center' | 'bottom-sheet' | 'top-sheet'). Default 'center'. */
+  endCardPosition?: VideoEndCardPosition;
+}
+
+/** Visual layout & viewport-docking controls for Audio / Song ads. */
+export type AudioLayout = 'card' | 'ambient' | 'pill' | 'strip' | 'split';
+export type AudioDockPosition =
+  | 'inline'
+  | 'top-bar'
+  | 'bottom-bar'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right';
+export type AudioControlsAlign = 'left' | 'right';
+export type AudioCompanionPosition = 'top' | 'bottom' | 'left' | 'right';
+
+export interface AudioUILayout {
+  /** Structural layout preset ('card' | 'ambient' | 'pill' | 'strip' | 'split'). */
+  layout?: AudioLayout;
+  /** Where the player sits: 'inline' in container (default), or fixed/docked to a viewport edge or corner. */
+  position?: AudioDockPosition;
+  /** Place play button on the 'left' (default) or 'right' side of the controls row. */
+  controlsAlign?: AudioControlsAlign;
+  /** Place companion banner/artwork 'top' (default), 'bottom', 'left', or 'right' relative to controls. */
+  companionPosition?: AudioCompanionPosition;
+  /** Pixel offset from viewport edge when docked/floating (default 12px). */
+  offset?: { x?: number; y?: number };
+  /** Custom CTA button label (default 'Visit'). */
+  ctaLabel?: string;
+}
+
 // ---------------------------------------------------------------------------
 // Wire types (snake_case, exactly as the Go server encodes them)
 // ---------------------------------------------------------------------------

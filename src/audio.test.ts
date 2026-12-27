@@ -205,4 +205,58 @@ describe('AudioAd', () => {
       reason: 'no_campaigns',
     });
   });
+
+  it('supports floating pill layout docked to bottom-right without a container and Visit default CTA', async () => {
+    stubFetch({
+      ...LIVE_FILL,
+      creative: {
+        ...LIVE_FILL.creative,
+        track: { title: 'Eko Groove', artist: 'DJ Tobi', genre: 'amapiano', is_explicit: false },
+      },
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+
+    const pending = getInitialized().loadAudio('pl_audio', {
+      ui: {
+        layout: 'pill',
+        position: 'bottom-right',
+        controlsAlign: 'right',
+        offset: { x: 20, y: 24 },
+      },
+      theme: { mode: 'dark', accentColor: '#008751' },
+    });
+    await flush();
+
+    const host = document.body.querySelector<HTMLElement>('[data-naija-ads="audio"]');
+    expect(host).toBeTruthy();
+    expect(host?.dataset.display).toBe('docked');
+    expect(host?.dataset.dockPosition).toBe('bottom-right');
+    const root = getRenderRootForTests(host!)!;
+    (root.querySelector('img') as HTMLImageElement).dispatchEvent(new Event('load'));
+    const ad = await pending;
+
+    expect(ad.assets.title).toBe('Eko Groove');
+    expect(root.querySelector('.naija-audio-pill')).toBeTruthy();
+    expect(root.querySelector('.naija-audio-reverse')).toBeTruthy();
+    expect(root.querySelector('.naija-audio-cta')?.textContent).toBe('Visit');
+
+    ad.destroy();
+    expect(document.body.querySelector('[data-naija-ads="audio"]')).toBeNull();
+  });
+
+  it('supports strip and split layouts with companion positioning', async () => {
+    stubFetch({
+      fill: true, test: true, impression_id: 'imp_split', ad_type: 'audio', expires_in: 600,
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
+
+    const ad = await getInitialized().loadAudio('pl_audio', {
+      container,
+      ui: { layout: 'split', companionPosition: 'right' },
+    });
+    const root = audioRoot(container);
+    expect(root.querySelector('.naija-audio-split')).toBeTruthy();
+    expect(root.querySelector('.naija-audio-reverse')).toBeTruthy();
+    ad.destroy();
+  });
 });
