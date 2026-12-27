@@ -128,6 +128,8 @@ describe('RewardedAd', () => {
     expect(root.querySelector('.naija-companion-cta')?.textContent).toBe('Learn more');
 
     const video = root.querySelector('video') as HTMLVideoElement;
+    expect(video.muted).toBe(false);
+    expect(root.querySelector('.naija-sound')).toBeNull();
     Object.defineProperty(video, 'duration', { value: 30, configurable: true });
     Object.defineProperty(video, 'currentTime', { value: 15, writable: true, configurable: true });
     video.dispatchEvent(new Event('loadeddata'));

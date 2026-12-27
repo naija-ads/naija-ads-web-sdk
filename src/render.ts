@@ -34,10 +34,9 @@ button:focus-visible{outline:3px solid #fff;outline-offset:3px}
 .naija-skip-btn,.naija-claim-btn{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 14px;border:1px solid rgba(255,255,255,.22);border-radius:999px;background:rgba(7,18,13,.84);color:#fff;font-size:13px;font-weight:700;cursor:pointer;backdrop-filter:blur(8px)}
 .naija-claim-btn{background:#008751;border-color:#00a865;color:#fff}
 .naija-skip-btn[disabled]{opacity:.7;cursor:not-allowed}
-.naija-close,.naija-sound,.naija-play{z-index:5;min-width:44px;min-height:44px;border:0;border-radius:999px;background:rgba(255,255,255,.94);color:#0c2216;cursor:pointer;box-shadow:0 2px 12px rgba(0,0,0,.28)}
+.naija-close,.naija-play{z-index:5;min-width:44px;min-height:44px;border:0;border-radius:999px;background:rgba(255,255,255,.94);color:#0c2216;cursor:pointer;box-shadow:0 2px 12px rgba(0,0,0,.28)}
 .naija-close{display:inline-flex;align-items:center;justify-content:center;width:44px;height:44px;padding:0;font-size:22px;line-height:1;font-weight:700}
 .naija-close[disabled]{background:rgba(255,255,255,.22);color:rgba(255,255,255,.55);cursor:not-allowed;box-shadow:none}
-.naija-sound{display:inline-flex;align-items:center;justify-content:center;padding:0 14px;font-size:12px;font-weight:700;background:rgba(7,18,13,.78);color:#fff;border:1px solid rgba(255,255,255,.18)}
 .naija-play{position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);padding:0 20px;font-size:14px;font-weight:700}
 .naija-companion-bar{position:relative;z-index:4;width:min(100%,760px);margin:0 auto max(12px,env(safe-area-inset-bottom));padding:10px 14px;display:flex;align-items:center;gap:12px;border-radius:14px;background:rgba(12,34,22,.88);border:1px solid rgba(255,255,255,.14);color:#fff;backdrop-filter:blur(12px)}
 .naija-companion-wrap{position:relative;z-index:4;width:100%;padding:0 max(12px,env(safe-area-inset-right)) 0 max(12px,env(safe-area-inset-left))}

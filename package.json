@@ -1,6 +1,6 @@
 {
   "name": "naija-ads-web-sdk",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Web SDK for Naija Ads: fluid banners, YouTube/AdMob-style video + End Cards, native/dynamic cards, ambient audio, and drop-in <naija-ad> element.",
   "repository": {
     "type": "git",
