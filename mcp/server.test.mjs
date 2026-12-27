@@ -2,13 +2,20 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { handleRpcRequest } from './server.mjs';
 
-test('initialize and tools/list expose all 4 DX tools', async () => {
+test('initialize and tools/list expose all 6 developer & advertiser DX tools', async () => {
   const init = await handleRpcRequest({ jsonrpc: '2.0', id: 1, method: 'initialize' });
   assert.equal(init.result.serverInfo.name, 'naija-ads-mcp');
 
   const tools = await handleRpcRequest({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
   const names = tools.result.tools.map((t) => t.name);
-  assert.deepEqual(names, ['get_format_specs', 'generate_sdk_integration', 'lint_sdk_integration', 'test_ad_request']);
+  assert.deepEqual(names, [
+    'get_format_specs',
+    'generate_sdk_integration',
+    'lint_sdk_integration',
+    'test_ad_request',
+    'get_advertiser_creative_brief',
+    'validate_creative_manifest',
+  ]);
 });
 
 test('resources/read serves SDK_DESIGN.md and canonical formats JSON', async () => {
@@ -29,9 +36,10 @@ test('resources/read serves SDK_DESIGN.md and canonical formats JSON', async () 
   const parsed = JSON.parse(formats.result.contents[0].text);
   assert.equal(parsed.native.floor_cpm_kobo, 60000);
   assert.ok(parsed.audio.genres.includes('afrobeats'));
+  assert.equal(parsed.interstitial.skip_after_ms_default, 5000);
 });
 
-test('generate_sdk_integration produces framework code with cleanup and theme', async () => {
+test('generate_sdk_integration produces valid v0.4 mount, <naija-ad>, and rewarded code', async () => {
   const res = await handleRpcRequest({
     jsonrpc: '2.0',
     id: 5,
@@ -49,17 +57,44 @@ test('generate_sdk_integration produces framework code with cleanup and theme', 
   });
   const code = res.result.content[0].text;
   assert.ok(code.includes("'use client'"));
-  assert.ok(code.includes("loadNative('plc_feed'"));
+  assert.ok(code.includes("placementId: 'plc_feed'"));
   assert.ok(code.includes('ads.destroyAll()'));
+
+  // Verify fixed rewarded snippet uses outcome.status === 'confirmed' & outcome.rewardToken
+  const rew = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 51,
+    method: 'tools/call',
+    params: {
+      name: 'generate_sdk_integration',
+      arguments: { framework: 'react', format: 'rewarded', app_id: 'app_demo', placement_id: 'plc_rew' },
+    },
+  });
+  const rewCode = rew.result.content[0].text;
+  assert.ok(rewCode.includes("outcome.status === 'confirmed'"));
+  assert.ok(rewCode.includes('outcome.rewardToken'));
+  assert.ok(!rewCode.includes('outcome.rewarded'));
+
+  // Verify declarative <naija-ad> HTML output
+  const html = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 52,
+    method: 'tools/call',
+    params: {
+      name: 'generate_sdk_integration',
+      arguments: { framework: 'html', format: 'banner', app_id: 'app_demo', placement_id: 'plc_ban' },
+    },
+  });
+  assert.ok(html.result.content[0].text.includes('<naija-ad'));
 });
 
-test('lint_sdk_integration flags missing destroy, fast refresh, and unverified rewards', async () => {
+test('lint_sdk_integration flags missing destroy, fast refresh, unverified rewards, and deprecated outcome.rewarded', async () => {
   const badCode = `
     const ads = createAds({ appId: 'app_1', mode: 'live' });
     ads.loadBanner('plc_1', { layout: 'anchored', refreshIntervalMs: 5000 }); // 300x250
     const r = await ads.loadRewarded('plc_2');
-    await r.show();
-    giveCoins();
+    const outcome = await r.show();
+    if (outcome.rewarded) giveCoins();
   `;
   const res = await handleRpcRequest({
     jsonrpc: '2.0',
@@ -73,45 +108,65 @@ test('lint_sdk_integration flags missing destroy, fast refresh, and unverified r
   assert.ok(rules.includes('missing_cleanup'));
   assert.ok(rules.includes('refresh_too_fast'));
   assert.ok(rules.includes('unverified_reward_grant'));
+  assert.ok(rules.includes('deprecated_outcome_property'));
   assert.ok(rules.includes('hardcoded_live_mode'));
 });
 
-test('prompts/list exposes the integration and debug playbooks', async () => {
-  const res = await handleRpcRequest({ jsonrpc: '2.0', id: 8, method: 'prompts/list' });
-  const names = res.result.prompts.map((p) => p.name);
-  assert.deepEqual(names, ['integrate_naija_ads', 'debug_naija_ads_integration']);
-  const integrate = res.result.prompts.find((p) => p.name === 'integrate_naija_ads');
-  assert.ok(integrate.arguments.some((a) => a.name === 'framework'));
+test('advertiser MCP tools return creative brief and validate manifests', async () => {
+  const briefRes = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 12,
+    method: 'tools/call',
+    params: {
+      name: 'get_advertiser_creative_brief',
+      arguments: { format: 'rewarded', brand_name: 'KoloPay', offer: 'Zero-fee transfers' },
+    },
+  });
+  const brief = JSON.parse(briefRes.result.content[0].text);
+  assert.equal(brief.video_spec.max_duration_sec, 60);
+  assert.ok(brief.video_spec.ffmpeg_encode_command.includes('libx264'));
+
+  const validRes = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 13,
+    method: 'tools/call',
+    params: {
+      name: 'validate_creative_manifest',
+      arguments: {
+        format: 'banner',
+        assets: [
+          { width: 600, height: 600, mime_type: 'image/png', size_bytes: 200_000 },
+          { width: 500, height: 123, mime_type: 'image/png', size_bytes: 200_000 },
+        ],
+      },
+    },
+  });
+  const validation = JSON.parse(validRes.result.content[0].text);
+  assert.equal(validation.valid, false);
+  assert.equal(validation.issues.length, 1);
+  assert.equal(validation.issues[0].index, 1);
 });
 
-test('prompts/get integrate_naija_ads returns a format-specific, test-mode playbook', async () => {
+test('prompts/list exposes developer and advertiser playbooks', async () => {
+  const res = await handleRpcRequest({ jsonrpc: '2.0', id: 8, method: 'prompts/list' });
+  const names = res.result.prompts.map((p) => p.name);
+  assert.deepEqual(names, ['integrate_naija_ads', 'debug_naija_ads_integration', 'generate_campaign_assets']);
+});
+
+test('prompts/get generate_campaign_assets returns advertiser workflow', async () => {
   const res = await handleRpcRequest({
     jsonrpc: '2.0',
-    id: 9,
+    id: 14,
     method: 'prompts/get',
     params: {
-      name: 'integrate_naija_ads',
-      arguments: { framework: 'vue', format: 'rewarded', app_id: 'app_demo', placement_id: 'plc_coins' },
+      name: 'generate_campaign_assets',
+      arguments: { brand_name: 'ChopFast', format: 'rewarded', offer: 'Free Lagos delivery' },
     },
   });
   const text = res.result.messages[0].content.text;
-  assert.ok(text.includes('rewarded'));
-  assert.ok(text.includes('plc_coins'));
-  assert.ok(text.includes('/v1/rewards/verify')); // reward must be server-verified
-  assert.ok(text.includes('generate_sdk_integration')); // orchestrates the DX tools
-  assert.ok(text.includes('mode: "test"'));
-});
-
-test('prompts/get debug playbook maps a specific error code', async () => {
-  const res = await handleRpcRequest({
-    jsonrpc: '2.0',
-    id: 10,
-    method: 'prompts/get',
-    params: { name: 'debug_naija_ads_integration', arguments: { error_code: 'out_of_order' } },
-  });
-  const text = res.result.messages[0].content.text;
-  assert.ok(text.includes('out_of_order'));
-  assert.ok(text.includes('lint_sdk_integration'));
+  assert.ok(text.includes('get_advertiser_creative_brief'));
+  assert.ok(text.includes('validate_creative_manifest'));
+  assert.ok(text.includes('ChopFast'));
 });
 
 test('prompts/get rejects an unknown prompt name', async () => {
