@@ -8,7 +8,7 @@
  *    and the user clicks "Claim reward").
  */
 import { el } from './render';
-import type { Creative, VideoCompanionPosition, VideoEndCardPosition } from './types';
+import type { Creative, VideoCompanionLayout, VideoCompanionPosition, VideoEndCardPosition } from './types';
 
 export interface VideoCardCopy {
   brandName: string;
@@ -66,12 +66,14 @@ export function appendAmbientBackdrop(overlay: HTMLElement, posterUrl?: string):
   overlay.appendChild(grad);
 }
 
-/** Builds the docked or floating companion CTA bar shown during video playback. */
+/** Builds the docked or floating native sponsor overlay shown during full-screen video playback. */
 export function buildCompanionBar(
   copy: VideoCardCopy,
   canClick: boolean,
   onCtaClick: () => void,
   position: VideoCompanionPosition = 'bottom',
+  layout: VideoCompanionLayout = 'bar',
+  themed = false,
 ): HTMLElement {
   const wrapClass =
     position === 'top'
@@ -82,15 +84,21 @@ export function buildCompanionBar(
           ? 'naija-companion-wrap naija-companion-float-right'
           : 'naija-companion-wrap';
   const wrap = el('div', wrapClass);
-  const bar = el('div', 'naija-companion-bar');
+  const barCls = [
+    'naija-companion-bar',
+    layout === 'card' ? 'naija-companion-card' : layout === 'pill' ? 'naija-companion-pill' : '',
+    themed ? 'naija-companion-themed' : '',
+  ].filter(Boolean).join(' ');
+  const bar = el('div', barCls);
 
+  let iconEl: HTMLImageElement | null = null;
   if (copy.iconUrl) {
     const icon = document.createElement('img');
     icon.className = 'naija-companion-icon';
     icon.src = copy.iconUrl;
     icon.alt = '';
     icon.referrerPolicy = 'no-referrer';
-    bar.appendChild(icon);
+    iconEl = icon;
   }
 
   const meta = el('div', 'naija-companion-meta');
@@ -99,12 +107,26 @@ export function buildCompanionBar(
   const title = el('p', 'naija-companion-title');
   title.textContent = copy.headline;
   meta.append(brand, title);
-  if (copy.about) {
-    const about = el('p', 'naija-companion-about');
-    about.textContent = copy.about;
-    meta.appendChild(about);
+
+  if (layout === 'card') {
+    const head = el('div', 'naija-companion-card-head');
+    if (iconEl) head.appendChild(iconEl);
+    head.appendChild(meta);
+    bar.appendChild(head);
+    if (copy.about) {
+      const about = el('p', 'naija-companion-about');
+      about.textContent = copy.about;
+      bar.appendChild(about);
+    }
+  } else {
+    if (copy.about && layout !== 'pill') {
+      const about = el('p', 'naija-companion-about');
+      about.textContent = copy.about;
+      meta.appendChild(about);
+    }
+    if (iconEl) bar.appendChild(iconEl);
+    bar.appendChild(meta);
   }
-  bar.appendChild(meta);
 
   if (canClick) {
     const cta = el('button', 'naija-companion-cta');

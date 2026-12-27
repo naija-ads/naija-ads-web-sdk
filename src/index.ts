@@ -66,12 +66,11 @@ export type {
   RewardResult,
   TrackInfo,
   VideoCard,
+  VideoCompanionLayout,
   VideoCompanionPosition,
   VideoEndCardPosition,
   VideoHudAlign,
   VideoHudPosition,
-  VideoInlineLayout,
-  VideoPresentation,
   VideoUILayout,
   ViewportOrientation,
 } from './types';

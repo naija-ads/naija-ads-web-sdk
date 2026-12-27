@@ -87,25 +87,27 @@ test('generate_sdk_integration produces valid v0.4 mount, <naija-ad>, and reward
   });
   assert.ok(html.result.content[0].text.includes('<naija-ad'));
 
-  // Verify v0.5 inline native video & docked audio positioning output
-  const inlineVid = await handleRpcRequest({
+  // Verify v0.5 full-screen native video UI positioning & docked audio output
+  const fullVid = await handleRpcRequest({
     jsonrpc: '2.0',
     id: 53,
     method: 'tools/call',
     params: {
       name: 'generate_sdk_integration',
       arguments: {
-        framework: 'html',
+        framework: 'react',
         format: 'interstitial',
         app_id: 'app_demo',
         placement_id: 'plc_vid',
-        video_presentation: 'inline',
-        video_layout: 'split',
+        video_companion_layout: 'card',
+        video_companion_position: 'floating-right',
+        video_end_card_position: 'bottom-sheet',
       },
     },
   });
-  assert.ok(inlineVid.result.content[0].text.includes('presentation="inline"'));
-  assert.ok(inlineVid.result.content[0].text.includes('layout="split"'));
+  assert.ok(fullVid.result.content[0].text.includes("companionLayout: 'card'"));
+  assert.ok(fullVid.result.content[0].text.includes("companionPosition: 'floating-right'"));
+  assert.ok(fullVid.result.content[0].text.includes("endCardPosition: 'bottom-sheet'"));
 
   const dockedAudio = await handleRpcRequest({
     jsonrpc: '2.0',

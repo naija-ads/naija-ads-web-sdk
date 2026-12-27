@@ -1,7 +1,8 @@
 /**
  * Interstitial ads (ADR 0014, ADR 0022, ADR 0028):
- *  - Full-screen overlay (default) OR Native Inline (`presentation: 'inline'` or passing a `container`).
- *  - Customizable HUD, companion bar, and End Card positioning via `ui?: VideoUILayout`.
+ *  - Always full-screen overlay for maximum video & display impact.
+ *  - Native UI & positioning control over HUD, sponsor overlay (bar/card/pill + position),
+ *    End Card placement, and AdTheme tokens via `ui?: VideoUILayout` + `theme?: AdTheme`.
  *  - Sound plays automatically ON (no mute toggle); video interstitials enforce a
  *    5-second skip countdown and transition to a post-video End Card with Visit CTA.
  */
@@ -34,15 +35,13 @@ export interface VideoAssetSnapshot {
 }
 
 export interface InterstitialOptions {
-  /** Optional container element: renders the interstitial natively inline when provided or when `ui.presentation === 'inline'`. */
-  container?: HTMLElement;
   /** Override skip delay in ms for video interstitials (defaults to server skip_after_ms or 5000ms). */
   skipAfterMs?: number;
   /** Show the post-video End Card when a video interstitial finishes. Default true. */
   showEndCard?: boolean;
-  /** Design-token theme applied to native inline surfaces, End Card, and CTA accent. */
+  /** Design-token theme applied to full-screen native sponsor overlay, End Card, and CTA accent. */
   theme?: AdTheme;
-  /** Native UI presentation & element positioning (HUD, companion bar, End Card, inline layout). */
+  /** Full-screen native UI & element positioning (HUD, sponsor overlay layout/position, End Card). */
   ui?: VideoUILayout;
 }
 
@@ -90,8 +89,8 @@ export class InterstitialAd extends BaseAd {
     return true;
   }
 
-  /** Shows once (full-screen by default, or natively inline inside `container`) and resolves when dismissed or failed. */
-  show(container?: HTMLElement): Promise<InterstitialOutcome> {
+  /** Shows once as a full-screen overlay and resolves when dismissed or failed. */
+  show(): Promise<InterstitialOutcome> {
     if (this.pending) return this.pending;
     if (this.destroyed) {
       return Promise.reject(new NaijaAdsError('destroyed', 'This interstitial was destroyed. Load a new one.'));
@@ -101,9 +100,8 @@ export class InterstitialAd extends BaseAd {
     } catch (err) {
       return Promise.reject(err);
     }
-    const target = container ?? this.options.container;
     this.pending = new Promise((resolve) => { this.resolveShow = resolve; });
-    void this.doShow(target).catch((err: unknown) => {
+    void this.doShow().catch((err: unknown) => {
       if (!this.resolveShow) return;
       this.emit('error', err);
       this.finish({ status: 'failed', reason: 'creative_failed', impressionId: this.impressionId, test: this.test });
@@ -126,24 +124,11 @@ export class InterstitialAd extends BaseAd {
     return Math.min(15_000, Math.round(raw));
   }
 
-  private async doShow(inlineContainer?: HTMLElement): Promise<void> {
+  private async doShow(): Promise<void> {
     const ui = this.options.ui ?? {};
-    const isInline = ui.presentation === 'inline' || Boolean(inlineContainer);
-    if (isInline && !inlineContainer) {
-      throw new NaijaAdsError(
-        'invalid_config',
-        'Inline video presentation requires a container element (pass container to loadInterstitial() or show(container)).',
-      );
-    }
-
     const isVideo = !this.test && this.creative?.kind === 'video';
     const skipMs = this.resolvedSkipMs(isVideo);
     this.canDismiss = skipMs === 0;
-
-    if (isInline && inlineContainer) {
-      await this.doShowInline(inlineContainer, isVideo, skipMs, ui);
-      return;
-    }
 
     const surface = createSurface('overlay', 'interstitial', this.options.theme);
     const overlay = el('div', 'naija-overlay');
@@ -205,10 +190,18 @@ export class InterstitialAd extends BaseAd {
     };
 
     const companionPos = ui.companionPosition ?? 'bottom';
+    const companionLayout = ui.companionLayout ?? 'bar';
     const cardCopy = resolveVideoCardCopy(this.creative, this.test, 'interstitial');
     const companionBar =
       companionPos !== 'hidden' && cardCopy && (isVideo || this.creative?.videoCard)
-        ? buildCompanionBar(cardCopy, Boolean(this.test || this.clickUrl), () => this.handleClick(), companionPos)
+        ? buildCompanionBar(
+            cardCopy,
+            Boolean(this.test || this.clickUrl),
+            () => this.handleClick(),
+            companionPos,
+            companionLayout,
+            Boolean(this.options.theme),
+          )
         : null;
 
     const progressThin = isVideo ? el('div', 'naija-progress-thin') : null;
@@ -272,153 +265,6 @@ export class InterstitialAd extends BaseAd {
     }
 
     if (this.video) this.tryPlay(overlay, this.video, unlockSkip);
-
-    try {
-      await waitForPaint(paintTarget);
-      await this.sendImpression();
-      this.startViewability(
-        surface.host,
-        creativeKind,
-        this.video ? () => !this.video!.paused && !this.video!.ended : undefined,
-        this.video ? () => !this.video!.muted && this.video!.volume > 0 : undefined,
-      );
-    } catch (err) {
-      if (this.resolveShow) {
-        this.emit('error', err);
-        this.finish({ status: 'failed', reason: 'creative_failed', impressionId: this.impressionId, test: this.test });
-      }
-    }
-  }
-
-  /** Native Inline video/interstitial card rendered inside the developer's own container. */
-  private async doShowInline(
-    container: HTMLElement,
-    isVideo: boolean,
-    skipMs: number,
-    ui: VideoUILayout,
-  ): Promise<void> {
-    const surface = createSurface('inline', 'interstitial', this.options.theme);
-    const layout = ui.inlineLayout ?? 'card';
-    const rootCls = [
-      'naija-video-inline',
-      layout === 'overlay' ? 'naija-video-inline-overlay' : '',
-      layout === 'split' ? 'naija-video-inline-split' : '',
-      layout === 'compact' ? 'naija-video-inline-compact' : '',
-    ].filter(Boolean).join(' ');
-    const card = el('article', rootCls);
-    card.setAttribute('aria-label', this.test ? 'Test inline video ad' : 'Sponsored video ad');
-
-    const cardCopy = resolveVideoCardCopy(this.creative, this.test, 'interstitial');
-    const stage = el('div', 'naija-video-inline-stage');
-    stage.style.aspectRatio = ui.aspectRatio ?? '16/9';
-
-    const progressThin = isVideo ? el('div', 'naija-progress-thin') : null;
-    const progressFill = isVideo ? el('div', 'naija-progress-thin-fill') : null;
-    if (progressThin && progressFill) progressThin.appendChild(progressFill);
-
-    const dismissBtn = el('button', 'naija-video-inline-close');
-    dismissBtn.type = 'button';
-    dismissBtn.disabled = !this.canDismiss;
-    dismissBtn.textContent = isVideo && skipMs > 0 ? `Skip in ${Math.ceil(skipMs / 1000)}s` : 'Dismiss';
-    dismissBtn.addEventListener('click', () => {
-      if (!this.canDismiss) return;
-      this.finish({ status: 'dismissed', impressionId: this.impressionId, test: this.test });
-    });
-
-    const unlockSkip = (): void => {
-      this.canDismiss = true;
-      dismissBtn.disabled = false;
-      dismissBtn.textContent = isVideo ? 'Skip Ad ▸' : 'Dismiss';
-      if (this.skipTimer !== null) {
-        clearInterval(this.skipTimer);
-        this.skipTimer = null;
-      }
-    };
-
-    const openInlineEndCard = (): void => {
-      unlockSkip();
-      if (this.destroyed || this.endCardVisible || this.options.showEndCard === false || !cardCopy) return;
-      this.endCardVisible = true;
-      this.video?.pause();
-      dismissBtn.textContent = 'Continue';
-    };
-
-    const { content, paintTarget, creativeKind } = this.buildContent(progressFill, openInlineEndCard);
-    stage.appendChild(content);
-    if (progressThin) stage.appendChild(progressThin);
-
-    const badge = el('span', 'naija-badge-inline');
-    badge.textContent = this.test ? 'Test ad' : 'Sponsored';
-
-    if (layout === 'overlay') {
-      const hud = el('div', ui.hudPosition === 'bottom' ? 'naija-hud-top naija-hud-bottom' : 'naija-hud-top');
-      const left = el('div', 'naija-hud-group');
-      const right = el('div', 'naija-hud-group');
-      left.appendChild(badge);
-      right.appendChild(dismissBtn);
-      hud.append(left, right);
-      stage.appendChild(hud);
-      if (cardCopy && ui.companionPosition !== 'hidden') {
-        stage.appendChild(
-          buildCompanionBar(cardCopy, Boolean(this.test || this.clickUrl), () => this.handleClick(), ui.companionPosition ?? 'bottom'),
-        );
-      }
-      card.appendChild(stage);
-    } else {
-      const body = el('div', 'naija-video-inline-body');
-      const head = el('div', 'naija-video-inline-head');
-      const brand = el('div', 'naija-native-brand');
-      if (cardCopy?.iconUrl) {
-        const icon = document.createElement('img');
-        icon.className = 'naija-native-icon';
-        icon.src = cardCopy.iconUrl;
-        icon.alt = '';
-        icon.referrerPolicy = 'no-referrer';
-        brand.appendChild(icon);
-      }
-      const brandName = el('span', 'naija-native-brand-name');
-      brandName.textContent = cardCopy?.brandName ?? 'Sponsored';
-      brand.appendChild(brandName);
-      head.append(brand, badge);
-
-      const title = el('h3', 'naija-native-title');
-      title.textContent = cardCopy?.headline ?? 'Sponsored offer';
-      const about = el('p', 'naija-native-body');
-      about.textContent = cardCopy?.about ?? '';
-
-      const actions = el('div', 'naija-video-inline-actions');
-      if (this.test || this.clickUrl) {
-        const cta = el('button', 'naija-native-cta');
-        cta.type = 'button';
-        cta.textContent = `${cardCopy?.ctaLabel ?? 'Visit'} ↗`;
-        cta.addEventListener('click', () => this.handleClick());
-        actions.appendChild(cta);
-      }
-      actions.appendChild(dismissBtn);
-
-      if (layout === 'card') {
-        body.append(title, about, actions);
-        card.append(head, stage, body);
-      } else {
-        body.append(head, title, ...(layout === 'compact' ? [] : [about]), actions);
-        card.append(stage, body);
-      }
-    }
-
-    surface.root.appendChild(card);
-    container.appendChild(surface.host);
-    this.host = surface.host;
-
-    if (isVideo && skipMs > 0) {
-      const startedAt = Date.now();
-      this.skipTimer = setInterval(() => {
-        const remaining = Math.max(0, skipMs - (Date.now() - startedAt));
-        if (remaining <= 0) unlockSkip();
-        else dismissBtn.textContent = `Skip in ${Math.ceil(remaining / 1000)}s`;
-      }, 200);
-    }
-
-    if (this.video) this.tryPlay(stage, this.video, unlockSkip);
 
     try {
       await waitForPaint(paintTarget);

@@ -48,7 +48,7 @@ const TOOLS = [
   },
   {
     name: 'generate_sdk_integration',
-    description: 'Generate a compliant naija-ads-web-sdk v0.5 integration snippet for HTML (<naija-ad>), React, Next.js, Vue, or Vanilla JS/TS with native inline video layouts, viewport-docked audio positioning, ads.mount(), preload helpers, auto theme, and cleanup.',
+    description: 'Generate a compliant naija-ads-web-sdk v0.5 integration snippet for HTML (<naija-ad>), React, Next.js, Vue, or Vanilla JS/TS with full-screen native video UI positioning, viewport-docked audio layouts, ads.mount(), preload helpers, auto theme, and cleanup.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -61,8 +61,10 @@ const TOOLS = [
         ambient_audio: { type: 'boolean', description: 'Shorthand for compact ambient audio mode.', default: false },
         audio_layout: { type: 'string', enum: ['card', 'ambient', 'pill', 'strip', 'split'], description: 'Native audio UI layout preset.' },
         audio_position: { type: 'string', enum: ['inline', 'top-bar', 'bottom-bar', 'top-left', 'top-right', 'bottom-left', 'bottom-right'], default: 'inline', description: 'Inline or viewport-docked audio position.' },
-        video_presentation: { type: 'string', enum: ['fullscreen', 'inline'], default: 'fullscreen', description: 'Render interstitial/rewarded video full-screen or natively inline in your layout.' },
-        video_layout: { type: 'string', enum: ['card', 'overlay', 'split', 'compact'], default: 'card', description: 'Inline native video layout when video_presentation="inline".' },
+        video_companion_layout: { type: 'string', enum: ['bar', 'card', 'pill'], default: 'bar', description: 'Native sponsor overlay style on full-screen video.' },
+        video_companion_position: { type: 'string', enum: ['bottom', 'top', 'floating-left', 'floating-right', 'hidden'], default: 'bottom', description: 'Position of the native sponsor overlay on full-screen video.' },
+        video_hud_position: { type: 'string', enum: ['top', 'bottom'], default: 'top', description: 'HUD bar vertical position on full-screen video.' },
+        video_end_card_position: { type: 'string', enum: ['center', 'bottom-sheet', 'top-sheet'], default: 'center', description: 'Post-video End Card placement.' },
       },
       required: ['format'],
     },
@@ -230,8 +232,10 @@ export async function handleRpcRequest(msg, fetchImpl = globalThis.fetch) {
         ambientAudio: args.ambient_audio,
         audioLayout: args.audio_layout,
         audioPosition: args.audio_position,
-        videoPresentation: args.video_presentation,
-        videoLayout: args.video_layout,
+        videoCompanionLayout: args.video_companion_layout,
+        videoCompanionPosition: args.video_companion_position,
+        videoHudPosition: args.video_hud_position,
+        videoEndCardPosition: args.video_end_card_position,
       });
       return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: snippet }] } };
     }

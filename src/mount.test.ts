@@ -68,38 +68,23 @@ describe('mount(), preload helpers, and <naija-ad>', () => {
     el.remove();
   });
 
-  it('mounts inline native video and viewport-docked audio via ads.mount() and <naija-ad>', async () => {
+  it('mounts viewport-docked audio via ads.mount() without requiring a container', async () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
-    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => {
       if (String(input).endsWith('/v1/ads/request')) {
-        const body = JSON.parse(String(init?.body ?? '{}')) as { ad_type?: string };
         return jsonResponse(200, {
           fill: true,
           test: true,
-          impression_id: `imp_${body.ad_type}`,
-          ad_type: body.ad_type,
+          impression_id: 'imp_audio',
+          ad_type: 'audio',
           expires_in: 600,
         });
       }
       return jsonResponse(202, { accepted: true, duplicate: false });
     }));
 
-    const slot = document.createElement('div');
-    document.body.appendChild(slot);
     const ads = createAds({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
-
-    const videoHandle = ads.mount(slot, {
-      placementId: 'pl_vid',
-      format: 'interstitial',
-      videoUi: { presentation: 'inline', inlineLayout: 'card' },
-    });
-    const vidAd = await videoHandle.ready;
-    expect(vidAd?.impressionId).toBe('imp_interstitial');
-    await new Promise((r) => setTimeout(r, 20));
-    expect(slot.querySelector('[data-naija-ads="interstitial"]')).toBeTruthy();
-    videoHandle.destroy();
-
     const audioHandle = ads.mount(null, {
       placementId: 'pl_aud',
       format: 'audio',
