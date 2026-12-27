@@ -1,28 +1,24 @@
 /**
  * Zero-guesswork drop-in slot mounting (`ads.mount()`) for Banner, Native,
- * Audio (inline or viewport-docked), and Inline Native Video (Interstitial &
- * Rewarded) placements (ADR 0028). Auto-waits for layout width, defaults to
- * `theme: { mode: 'auto' }`, collapses gracefully on normal `no_fill` without
- * throwing unhandled promise rejections, and returns a single `destroy()` handle.
+ * and Audio (inline or viewport-docked) placements (ADR 0028). Video ads
+ * (`interstitial` and `rewarded`) always render full-screen via
+ * `preloadInterstitial()` / `preloadRewarded()`.
  */
 import type { AudioAd } from './audio';
 import type { BannerAd } from './banner';
 import { isNaijaAdsError } from './errors';
 import type { NaijaAds } from './index';
-import type { InterstitialAd } from './interstitial';
 import type { NativeAd } from './native';
-import type { RewardOutcome, RewardedAd } from './rewarded';
 import type { AdTheme } from './theme';
 import type {
   AudioPlaybackMode,
   AudioUILayout,
   BannerLayout,
   NativeLayout,
-  VideoUILayout,
 } from './types';
 
-export type InlineAdFormat = 'banner' | 'native' | 'audio' | 'interstitial' | 'rewarded';
-export type MountedInstance = BannerAd | NativeAd | AudioAd | InterstitialAd | RewardedAd;
+export type InlineAdFormat = 'banner' | 'native' | 'audio';
+export type MountedInstance = BannerAd | NativeAd | AudioAd;
 
 export interface MountOptions {
   placementId: string;
@@ -35,8 +31,6 @@ export interface MountOptions {
   audioPlaybackMode?: AudioPlaybackMode;
   /** Audio native UI layout & viewport-docking options (card, ambient, pill, strip, split + dock position). */
   audioUi?: AudioUILayout;
-  /** Video native UI layout & positioning options (inline card/overlay/split/compact, HUD, companion, End Card). */
-  videoUi?: VideoUILayout;
   /** Optional refresh interval for banners in ms (default 60_000; 0 disables). */
   refreshIntervalMs?: number;
   /** Defaults to `{ mode: 'auto' }` so the slot matches system light/dark mode automatically. */
@@ -47,8 +41,6 @@ export interface MountOptions {
   onNoFill?: (reason: string) => void;
   onImpression?: (impressionId: string) => void;
   onClick?: (url: string | null) => void;
-  onRewarded?: (outcome: RewardOutcome) => void;
-  onDismissed?: () => void;
   onError?: (err: unknown) => void;
 }
 
@@ -88,13 +80,10 @@ export function mountSlot(
   const isDockedAudio =
     options.format === 'audio' &&
     Boolean(options.audioUi?.position && options.audioUi.position !== 'inline');
-  const isFullscreenVideo =
-    (options.format === 'interstitial' || options.format === 'rewarded') &&
-    options.videoUi?.presentation === 'fullscreen';
 
   const ready = (async (): Promise<MountedInstance | null> => {
     const container = resolveContainer(target);
-    if (!container && !isDockedAudio && !isFullscreenVideo) {
+    if (!container && !isDockedAudio) {
       const err = new Error(`NaijaAds.mount(): target container not found.`);
       options.onError?.(err);
       return null;
@@ -110,8 +99,6 @@ export function mountSlot(
     const previousDisplay = container?.style.display ?? '';
     try {
       let ad: MountedInstance;
-      let deferredVideoShow: (() => void) | null = null;
-
       if (options.format === 'banner') {
         ad = await ads.loadBanner(options.placementId, {
           container: container!,
@@ -125,45 +112,13 @@ export function mountSlot(
           layout: options.nativeLayout,
           theme,
         });
-      } else if (options.format === 'audio') {
+      } else {
         ad = await ads.loadAudio(options.placementId, {
           container: isDockedAudio ? undefined : container ?? undefined,
           playbackMode: options.audioPlaybackMode,
           ui: options.audioUi,
           theme,
         });
-      } else if (options.format === 'interstitial') {
-        const videoUi: VideoUILayout = {
-          presentation: isFullscreenVideo ? 'fullscreen' : 'inline',
-          ...options.videoUi,
-        };
-        const intAd = await ads.loadInterstitial(options.placementId, {
-          container: isFullscreenVideo ? undefined : container ?? undefined,
-          ui: videoUi,
-          theme,
-        });
-        ad = intAd;
-        deferredVideoShow = () => {
-          void intAd.show(isFullscreenVideo ? undefined : container ?? undefined).catch((err) => {
-            if (!destroyed) options.onError?.(err);
-          });
-        };
-      } else {
-        const videoUi: VideoUILayout = {
-          presentation: isFullscreenVideo ? 'fullscreen' : 'inline',
-          ...options.videoUi,
-        };
-        const rewAd = await ads.loadRewarded(options.placementId, {
-          container: isFullscreenVideo ? undefined : container ?? undefined,
-          ui: videoUi,
-          theme,
-        });
-        ad = rewAd;
-        deferredVideoShow = () => {
-          void rewAd.show(isFullscreenVideo ? undefined : container ?? undefined).catch((err) => {
-            if (!destroyed) options.onError?.(err);
-          });
-        };
       }
 
       if (destroyed) {
@@ -177,9 +132,6 @@ export function mountSlot(
       ad.on('impression', (ev) => options.onImpression?.(ev.impressionId));
       ad.on('click', (ev) => options.onClick?.(ev.url));
       ad.on('error', (err) => options.onError?.(err));
-      ad.on('dismissed', () => options.onDismissed?.());
-      ad.on('rewarded', (outcome) => options.onRewarded?.(outcome as RewardOutcome));
-      deferredVideoShow?.();
       options.onFill?.(ad);
       return ad;
     } catch (err) {

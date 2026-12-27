@@ -153,13 +153,13 @@ describe('InterstitialAd', () => {
     expect(document.querySelector('[data-naija-ads="interstitial"]')).toBeNull();
   });
 
-  it('supports native inline presentation inside a developer container with layout presets and assets snapshot', async () => {
+  it('renders full-screen native themed sponsor card layout and exposes assets snapshot', async () => {
     const fetchMock = stubFetch({
-      fill: true, test: false, impression_id: 'imp_inline_1', ad_type: 'interstitial', expires_in: 600,
+      fill: true, test: false, impression_id: 'imp_card_1', ad_type: 'interstitial', expires_in: 600,
       creative: {
         kind: 'video',
         mime_type: 'video/mp4',
-        url: 'http://cdn/inline.mp4',
+        url: 'http://cdn/vid.mp4',
         duration_ms: 15_000,
         skip_after_ms: 5_000,
         poster_url: 'http://cdn/poster.jpg',
@@ -170,17 +170,13 @@ describe('InterstitialAd', () => {
         },
       },
       click_url: 'https://lagosexpress.ng',
-      render_token: 'tok_inline',
+      render_token: 'tok_card',
     });
     initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
 
-    const slot = document.createElement('div');
-    document.body.appendChild(slot);
-
     const ad = await getInitialized().loadInterstitial('pl_int', {
-      container: slot,
-      theme: { mode: 'dark', accentColor: '#008751' },
-      ui: { presentation: 'inline', inlineLayout: 'split', aspectRatio: '16 / 9' },
+      theme: { mode: 'light', accentColor: '#008751' },
+      ui: { companionLayout: 'card', companionPosition: 'floating-right' },
     });
     expect(ad.assets.brandName).toBe('Lagos Express');
     expect(ad.assets.ctaLabel).toBe('Visit');
@@ -188,12 +184,14 @@ describe('InterstitialAd', () => {
     const pending = ad.show();
     await flush();
 
-    const host = slot.querySelector<HTMLElement>('[data-naija-ads="interstitial"]');
+    const host = document.body.querySelector<HTMLElement>('[data-naija-ads="interstitial"]');
     expect(host).toBeTruthy();
-    expect(host?.dataset.display).toBe('inline');
+    expect(host?.dataset.display).toBe('overlay');
     const root = getRenderRootForTests(host!)!;
-    expect(root.querySelector('.naija-video-inline-split')).toBeTruthy();
-    expect(root.querySelector('.naija-native-cta')?.textContent).toBe('Visit ↗');
+    expect(root.querySelector('.naija-companion-float-right')).toBeTruthy();
+    expect(root.querySelector('.naija-companion-card')).toBeTruthy();
+    expect(root.querySelector('.naija-companion-themed')).toBeTruthy();
+    expect(root.querySelector('.naija-companion-cta')?.textContent).toBe('Visit');
 
     const video = root.querySelector('video') as HTMLVideoElement;
     video.dispatchEvent(new Event('loadeddata'));
@@ -201,15 +199,12 @@ describe('InterstitialAd', () => {
     video.dispatchEvent(new Event('ended'));
     await until(() => eventBodies(fetchMock as never).some((b) => b.event_type === 'video_completed'));
 
-    const doneBtn = root.querySelector<HTMLButtonElement>('.naija-video-inline-close')!;
-    expect(doneBtn.textContent).toBe('Continue');
-    expect(doneBtn.disabled).toBe(false);
-    doneBtn.click();
+    root.querySelector<HTMLButtonElement>('.naija-endcard-done')!.click();
     await pending;
-    expect(slot.querySelector('[data-naija-ads="interstitial"]')).toBeNull();
+    expect(document.body.querySelector('[data-naija-ads="interstitial"]')).toBeNull();
   });
 
-  it('positions full-screen HUD, companion bar, and End Card per ui options', async () => {
+  it('positions full-screen HUD, pill companion, and End Card per ui options', async () => {
     stubFetch({
       fill: true, test: false, impression_id: 'imp_pos', ad_type: 'interstitial', expires_in: 600,
       creative: {
@@ -229,6 +224,7 @@ describe('InterstitialAd', () => {
         hudPosition: 'bottom',
         hudAlign: 'right',
         companionPosition: 'floating-left',
+        companionLayout: 'pill',
         endCardPosition: 'bottom-sheet',
       },
     });
@@ -239,6 +235,7 @@ describe('InterstitialAd', () => {
     expect(root.querySelector('.naija-hud-bottom')).toBeTruthy();
     expect(root.querySelector('.naija-hud-right')).toBeTruthy();
     expect(root.querySelector('.naija-companion-float-left')).toBeTruthy();
+    expect(root.querySelector('.naija-companion-pill')).toBeTruthy();
 
     const video = root.querySelector('video') as HTMLVideoElement;
     video.dispatchEvent(new Event('loadeddata'));

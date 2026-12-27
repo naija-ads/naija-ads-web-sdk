@@ -27,13 +27,12 @@ export const FORMAT_SPECS = {
     ad_type: 'interstitial',
     floor_cpm_kobo: 120000,
     floor_cpm_ngn: 1200,
-    media_rules: 'Full-screen OR inline native PNG/JPEG (>=320x480, <=1 MB) or MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB) with poster. Sound plays automatically ON (no mute toggle). Optional secondary orientation cut (alt_file), companion card copy (brand_name, headline, body, cta_label default "Visit", icon), 5s default Skip Ad timer + post-video End Card.',
-    presentations: ['fullscreen', 'inline'],
-    inline_layouts: ['card', 'overlay', 'split', 'compact'],
+    media_rules: 'Always full-screen PNG/JPEG (>=320x480, <=1 MB) or MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB) with poster. Sound plays automatically ON (no mute toggle). Customizable native full-screen overlay positioning (HUD, Sponsor Bar/Card/Pill, End Card) + AdTheme tokens, optional alt_file orientation cut, and 5s default Skip Ad timer.',
     positioning_options: {
       hudPosition: ['top', 'bottom'],
       hudAlign: ['split', 'left', 'right'],
       companionPosition: ['bottom', 'top', 'floating-left', 'floating-right', 'hidden'],
+      companionLayout: ['bar', 'card', 'pill'],
       endCardPosition: ['center', 'bottom-sheet', 'top-sheet'],
     },
     skip_after_ms_default: 5000,
@@ -44,13 +43,12 @@ export const FORMAT_SPECS = {
     ad_type: 'rewarded',
     floor_cpm_kobo: 160000,
     floor_cpm_ngn: 1600,
-    media_rules: 'MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB; 15-30s recommended) with poster. Plays full-screen OR inline natively inside your app UI. Sound plays automatically ON. Optional secondary orientation cut (alt_file) and companion/End Card copy (default CTA "Visit"). Cancel button stays locked until 50% watched; reward unlocks halfway server-side and transitions to End Card. Grant reward ONLY when outcome.status === "confirmed" and server verifies outcome.rewardToken.',
-    presentations: ['fullscreen', 'inline'],
-    inline_layouts: ['card', 'overlay', 'split', 'compact'],
+    media_rules: 'Always full-screen MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB; 15-30s recommended) with poster. Sound plays automatically ON. Customizable native full-screen overlay positioning (HUD, Sponsor Bar/Card/Pill, End Card) + AdTheme tokens (default CTA "Visit"). Cancel button stays locked until 50% watched; reward unlocks halfway server-side and transitions to End Card. Grant reward ONLY when outcome.status === "confirmed" and server verifies outcome.rewardToken.',
     positioning_options: {
       hudPosition: ['top', 'bottom'],
       hudAlign: ['split', 'left', 'right'],
       companionPosition: ['bottom', 'top', 'floating-left', 'floating-right', 'hidden'],
+      companionLayout: ['bar', 'card', 'pill'],
       endCardPosition: ['center', 'bottom-sheet', 'top-sheet'],
     },
     reward_threshold: '50% of video duration (server-enforced)',
@@ -91,8 +89,10 @@ export function generateIntegrationSnippet({
   mode = 'test',
   themeMode = 'auto',
   ambientAudio = false,
-  videoPresentation = 'fullscreen',
-  videoLayout = 'card',
+  videoCompanionLayout = 'bar',
+  videoCompanionPosition = 'bottom',
+  videoHudPosition = 'top',
+  videoEndCardPosition = 'center',
   audioLayout,
   audioPosition = 'inline',
 } = {}) {
@@ -104,20 +104,17 @@ export function generateIntegrationSnippet({
         : `{ mode: 'auto', accentColor: '#008751', borderRadius: 12 }`;
 
   const resolvedAudioLayout = audioLayout ?? (ambientAudio ? 'ambient' : 'card');
-  const isInlineVideo = (format === 'interstitial' || format === 'rewarded') && videoPresentation === 'inline';
 
   if (
     framework === 'html' &&
-    (format === 'banner' || format === 'native' || format === 'audio' || isInlineVideo)
+    (format === 'banner' || format === 'native' || format === 'audio')
   ) {
     const layoutAttr =
       format === 'banner'
         ? ` layout="inline"`
         : format === 'native'
           ? ` layout="card"`
-          : format === 'audio'
-            ? ` layout="${resolvedAudioLayout}"${audioPosition !== 'inline' ? ` position="${audioPosition}"` : ''}`
-            : ` presentation="inline" layout="${videoLayout}"`;
+          : ` layout="${resolvedAudioLayout}"${audioPosition !== 'inline' ? ` position="${audioPosition}"` : ''}`;
     return `<script type="module">
   import { defineNaijaAdElement } from 'naija-ads-web-sdk';
   defineNaijaAdElement();
@@ -135,6 +132,7 @@ export function generateIntegrationSnippet({
   }
 
   const audioUiArg = `{ layout: '${resolvedAudioLayout}'${audioPosition !== 'inline' ? `, position: '${audioPosition}'` : ''} }`;
+  const videoUiArg = `{ hudPosition: '${videoHudPosition}', companionPosition: '${videoCompanionPosition}', companionLayout: '${videoCompanionLayout}', endCardPosition: '${videoEndCardPosition}' }`;
   const loadCall =
     format === 'banner'
       ? `ads.mount(container, { placementId: '${placementId}', format: 'banner', bannerLayout: 'inline', theme: ${themeSnippet} })`
@@ -142,15 +140,13 @@ export function generateIntegrationSnippet({
         ? `ads.mount(container, { placementId: '${placementId}', format: 'native', nativeLayout: 'card', theme: ${themeSnippet} })`
         : format === 'audio'
           ? `ads.mount(${audioPosition !== 'inline' ? 'null' : 'container'}, { placementId: '${placementId}', format: 'audio', audioUi: ${audioUiArg}, theme: ${themeSnippet} })`
-          : isInlineVideo
-            ? `ads.mount(container, { placementId: '${placementId}', format: '${format}', videoUi: { presentation: 'inline', inlineLayout: '${videoLayout}' }, theme: ${themeSnippet}${format === 'rewarded' ? `, onRewarded: (outcome) => { if (outcome.status === 'confirmed' && outcome.rewardToken) { /* verify on backend */ } }` : ''} })`
-            : format === 'rewarded'
-              ? `const ad = await ads.preloadRewarded('${placementId}', { ui: { hudPosition: 'top', companionPosition: 'bottom', endCardPosition: 'center' } });\nif (!ad || !ad.isReady()) return;\nconst outcome = await ad.show();\nif (outcome.status === 'confirmed' && outcome.rewardToken) {\n  // Verify outcome.rewardToken on your backend via POST /v1/rewards/verify before granting items\n}\nad.destroy();`
-              : `const ad = await ads.preloadInterstitial('${placementId}', { ui: { hudPosition: 'top', companionPosition: 'bottom', endCardPosition: 'center' } });\nif (!ad || !ad.isReady()) return;\nawait ad.show();\nad.destroy();`;
+          : format === 'rewarded'
+            ? `const ad = await ads.preloadRewarded('${placementId}', { theme: ${themeSnippet}, ui: ${videoUiArg} });\nif (!ad || !ad.isReady()) return;\nconst outcome = await ad.show();\nif (outcome.status === 'confirmed' && outcome.rewardToken) {\n  // Verify outcome.rewardToken on your backend via POST /v1/rewards/verify before granting items\n}\nad.destroy();`
+            : `const ad = await ads.preloadInterstitial('${placementId}', { theme: ${themeSnippet}, ui: ${videoUiArg} });\nif (!ad || !ad.isReady()) return;\nawait ad.show();\nad.destroy();`;
 
   if (framework === 'react' || framework === 'nextjs') {
     const directive = framework === 'nextjs' ? `'use client';\n\n` : '';
-    if ((format === 'interstitial' || format === 'rewarded') && !isInlineVideo) {
+    if (format === 'interstitial' || format === 'rewarded') {
       return `${directive}import { useCallback, useEffect, useRef } from 'react';
 import { createAds } from 'naija-ads-web-sdk';
 import type { NaijaAds } from 'naija-ads-web-sdk';
@@ -196,7 +192,7 @@ export function NaijaAdWidget() {
   }
 
   if (framework === 'vue') {
-    if ((format === 'interstitial' || format === 'rewarded') && !isInlineVideo) {
+    if (format === 'interstitial' || format === 'rewarded') {
       return `<script setup lang="ts">
 import { onUnmounted } from 'vue';
 import { createAds } from 'naija-ads-web-sdk';
@@ -246,7 +242,7 @@ const ads = createAds({
 });
 
 async function mountAd(container) {
-  ${(format === 'interstitial' || format === 'rewarded') && !isInlineVideo ? loadCall.replace(/\n/g, '\n  ') : `return ${loadCall};`}
+  ${format === 'interstitial' || format === 'rewarded' ? loadCall.replace(/\n/g, '\n  ') : `return ${loadCall};`}
 }
 
 // Call ads.destroyAll() on page/scene teardown.
