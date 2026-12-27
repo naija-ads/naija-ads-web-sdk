@@ -116,7 +116,7 @@ export class RewardedAd extends BaseAd {
 
     appendAmbientBackdrop(overlay, this.creative?.posterUrl);
 
-    // Top HUD: Sponsored pill + live reward countdown/claim pill | Sound + Close (disabled until 50%)
+    // Top HUD: Sponsored pill + live reward countdown/claim pill | Close (disabled until 50%)
     const hud = el('div', 'naija-hud-top');
     const leftGroup = el('div', 'naija-hud-group');
     const rightGroup = el('div', 'naija-hud-group');
@@ -210,7 +210,7 @@ export class RewardedAd extends BaseAd {
 
     const { content, paintTarget } = this.test
       ? this.buildTestPlayer(rewardPill, progressFill, onHalfwayUnlocked, openEndCard)
-      : this.buildVideo(rightGroup, rewardPill, progressFill, close, onHalfwayUnlocked, openEndCard);
+      : this.buildVideo(rewardPill, progressFill, close, onHalfwayUnlocked, openEndCard);
 
     rightGroup.appendChild(close);
     hud.append(leftGroup, rightGroup);
@@ -304,7 +304,6 @@ export class RewardedAd extends BaseAd {
   }
 
   private buildVideo(
-    rightGroup: HTMLElement,
     rewardPill: HTMLButtonElement,
     progressFill: HTMLElement,
     close: HTMLButtonElement,
@@ -318,25 +317,13 @@ export class RewardedAd extends BaseAd {
     video.className = 'naija-media';
     video.src = this.creative.url;
     if (this.creative.posterUrl) video.poster = this.creative.posterUrl;
-    video.muted = true;
+    video.muted = false;
+    video.volume = 1;
     video.playsInline = true;
     video.autoplay = true;
     video.preload = 'auto';
     video.tabIndex = this.clickUrl ? 0 : -1;
     if (this.clickUrl) video.setAttribute('aria-label', 'Open sponsored link');
-
-    const sound = el('button', 'naija-sound');
-    sound.type = 'button';
-    sound.textContent = 'Sound off';
-    sound.setAttribute('aria-label', 'Turn ad sound on');
-    sound.addEventListener('click', (event) => {
-      event.stopPropagation();
-      video.muted = !video.muted;
-      sound.textContent = video.muted ? 'Sound off' : 'Sound on';
-      sound.setAttribute('aria-label', video.muted ? 'Turn ad sound on' : 'Turn ad sound off');
-      this.viewabilityStateChanged();
-    });
-    rightGroup.appendChild(sound);
 
     const totalMs = this.creative.durationMs ?? 30_000;
     const rewardMs = this.targetRewardMs();
@@ -421,6 +408,8 @@ export class RewardedAd extends BaseAd {
     play.type = 'button';
     play.textContent = 'Play ad';
     play.addEventListener('click', () => {
+      video.muted = false;
+      video.volume = 1;
       void video.play().then(() => play.remove()).catch(() => {});
     });
     overlay.appendChild(play);

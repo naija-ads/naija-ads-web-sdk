@@ -120,6 +120,8 @@ describe('InterstitialAd', () => {
 
     const video = root.querySelector('video') as HTMLVideoElement;
     expect(video).toBeTruthy();
+    expect(video.muted).toBe(false);
+    expect(root.querySelector('.naija-sound')).toBeNull();
 
     video.dispatchEvent(new Event('loadeddata'));
     await flush();

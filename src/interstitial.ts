@@ -184,7 +184,7 @@ export class InterstitialAd extends BaseAd {
       endCard.querySelector<HTMLButtonElement>('.naija-endcard-done')?.focus();
     };
 
-    const { content, paintTarget, creativeKind } = this.buildContent(rightGroup, progressFill, openEndCard);
+    const { content, paintTarget, creativeKind } = this.buildContent(progressFill, openEndCard);
     rightGroup.appendChild(close);
     hud.append(leftGroup, rightGroup);
     shell.appendChild(content);
@@ -258,7 +258,6 @@ export class InterstitialAd extends BaseAd {
   }
 
   private buildContent(
-    rightGroup: HTMLElement,
     progressFill: HTMLElement | null,
     onEndCard: () => void,
   ): { content: HTMLElement; paintTarget: HTMLElement; creativeKind: string } {
@@ -276,7 +275,7 @@ export class InterstitialAd extends BaseAd {
     }
     if (!this.creative) throw new NaijaAdsError('unknown_error', 'Live fill did not include a creative.');
     if (this.creative.kind === 'video') {
-      const video = this.buildVideo(rightGroup, progressFill, onEndCard);
+      const video = this.buildVideo(progressFill, onEndCard);
       return { content: video, paintTarget: video, creativeKind: 'video' };
     }
     if (this.creative.kind !== 'image') {
@@ -298,7 +297,6 @@ export class InterstitialAd extends BaseAd {
   }
 
   private buildVideo(
-    rightGroup: HTMLElement,
     progressFill: HTMLElement | null,
     onEndCard: () => void,
   ): HTMLVideoElement {
@@ -306,25 +304,13 @@ export class InterstitialAd extends BaseAd {
     video.className = 'naija-media';
     video.src = this.creative?.url ?? '';
     if (this.creative?.posterUrl) video.poster = this.creative.posterUrl;
-    video.muted = true;
+    video.muted = false;
+    video.volume = 1;
     video.playsInline = true;
     video.autoplay = true;
     video.preload = 'auto';
     video.tabIndex = this.clickUrl ? 0 : -1;
     if (this.clickUrl) video.setAttribute('aria-label', 'Open sponsored link');
-
-    const sound = el('button', 'naija-sound');
-    sound.type = 'button';
-    sound.textContent = 'Sound off';
-    sound.setAttribute('aria-label', 'Turn ad sound on');
-    sound.addEventListener('click', (event) => {
-      event.stopPropagation();
-      video.muted = !video.muted;
-      sound.textContent = video.muted ? 'Sound off' : 'Sound on';
-      sound.setAttribute('aria-label', video.muted ? 'Turn ad sound on' : 'Turn ad sound off');
-      this.viewabilityStateChanged();
-    });
-    rightGroup.appendChild(sound);
 
     const totalMs = this.creative?.durationMs ?? 15_000;
     video.addEventListener('timeupdate', () => {
@@ -382,6 +368,8 @@ export class InterstitialAd extends BaseAd {
     play.type = 'button';
     play.textContent = 'Play ad';
     play.addEventListener('click', () => {
+      video.muted = false;
+      video.volume = 1;
       void video.play().then(() => play.remove()).catch(() => {});
     });
     overlay.appendChild(play);
