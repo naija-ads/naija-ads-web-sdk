@@ -1,12 +1,18 @@
 /**
- * Themeable Structured Native / Dynamic Ad renderer (ADR 0027 Tier 2).
+ * Themeable Structured Native / Dynamic Ad renderer (ADR 0027 Tier 2, v0.6).
  * Renders structured advertiser assets (headline, body, CTA, brand name, hero
- * image, optional icon) inside a closed Shadow DOM styled with the host app's
- * validated AdTheme tokens and layout preset ('card' | 'compact' | 'tile').
+ * image, optional icon/monogram) inside a closed Shadow DOM styled with the host
+ * app's validated AdTheme tokens and responsive `@container` presets:
+ *  - `'card'` (default): Vertical feed/grid card
+ *  - `'compact'`: Square-thumbnail row card
+ *  - `'tile'`: Centered sidebar/grid tile (max 340px)
+ *  - `'feed'`: Editorial 16:10 media-left website article/feed card (auto-stacks < 340px)
+ *  - `'banner'`: Slim single-row website callout strip
  */
 import type { AdDeps } from './base';
 import { BaseAd } from './base';
 import { NaijaAdsError } from './errors';
+import { monogramLetter, svgIcon } from './icons';
 import { createSurface, el, waitForPaint } from './render';
 import type { AdTheme } from './theme';
 import type { NativeAssets, NativeLayout } from './types';
@@ -26,11 +32,13 @@ export interface NativeAssetSnapshot extends NativeAssets {
 }
 
 const TEST_NATIVE: NativeAssets = {
-  headline: 'Match your app’s look with Naija Ads Native',
+  headline: 'Match your app’s look with 9ja Ads Native',
   body: 'Structured copy, brand visual, and your own design tokens — with built-in attribution and viewability.',
   ctaLabel: 'Visit',
-  brandName: 'Naija Ads',
+  brandName: '9ja Ads',
 };
+
+const VALID_NATIVE_LAYOUTS: ReadonlySet<string> = new Set(['card', 'compact', 'tile', 'feed', 'banner']);
 
 export class NativeAd extends BaseAd {
   private readonly layout: NativeLayout;
@@ -41,8 +49,11 @@ export class NativeAd extends BaseAd {
   constructor(deps: AdDeps, placementId: string, options: NativeOptions = {}) {
     super(deps, placementId);
     const layout = options.layout ?? 'card';
-    if (layout !== 'card' && layout !== 'compact' && layout !== 'tile') {
-      throw new NaijaAdsError('invalid_config', 'Native ad layout must be "card", "compact", or "tile".');
+    if (!VALID_NATIVE_LAYOUTS.has(layout)) {
+      throw new NaijaAdsError(
+        'invalid_config',
+        'Native ad layout must be "card", "compact", "tile", "feed", or "banner".',
+      );
     }
     this.layout = layout;
     this.theme = options.theme;
@@ -105,13 +116,17 @@ export class NativeAd extends BaseAd {
       throw new NaijaAdsError('unknown_error', 'Live native fill did not include structured native assets.');
     }
 
-    const cls =
+    const variantCls =
       this.layout === 'compact'
-        ? 'naija-native naija-native-compact'
+        ? 'naija-native-compact'
         : this.layout === 'tile'
-          ? 'naija-native naija-native-tile'
-          : 'naija-native';
-    const root = el('article', cls);
+          ? 'naija-native-tile'
+          : this.layout === 'feed'
+            ? 'naija-native-feed'
+            : this.layout === 'banner'
+              ? 'naija-native-banner'
+              : '';
+    const root = el('article', variantCls ? `naija-native ${variantCls}` : 'naija-native');
     root.setAttribute('aria-label', `${this.test ? 'Test sponsored' : 'Sponsored'} ad by ${data.brandName}`);
 
     // Media
@@ -120,7 +135,7 @@ export class NativeAd extends BaseAd {
     if (this.test) {
       const box = el('div', 'naija-test');
       const label = el('p', 'naija-test-title');
-      label.textContent = 'Native Test Ad';
+      label.textContent = this.layout === 'banner' ? '9A' : 'Native Test Ad';
       box.appendChild(label);
       mediaBox.appendChild(box);
       paintTarget = box;
@@ -134,7 +149,7 @@ export class NativeAd extends BaseAd {
       paintTarget = img;
     }
 
-    // Header (brand + mandatory Sponsored disclosure)
+    // Header (brand icon/monogram + mandatory Sponsored disclosure)
     const head = el('div', 'naija-native-head');
     const brand = el('div', 'naija-native-brand');
     if (data.iconUrl) {
@@ -144,6 +159,11 @@ export class NativeAd extends BaseAd {
       icon.alt = '';
       icon.referrerPolicy = 'no-referrer';
       brand.appendChild(icon);
+    } else {
+      const mono = el('span', 'naija-monogram naija-native-monogram');
+      mono.setAttribute('aria-hidden', 'true');
+      mono.textContent = monogramLetter(data.brandName);
+      brand.appendChild(mono);
     }
     const brandName = el('span', 'naija-native-brand-name');
     brandName.textContent = data.brandName;
@@ -162,11 +182,16 @@ export class NativeAd extends BaseAd {
 
     const cta = el('button', 'naija-native-cta');
     cta.type = 'button';
-    cta.textContent = data.ctaLabel;
+    const ctaText = document.createElement('span');
+    ctaText.textContent = data.ctaLabel;
+    cta.append(ctaText, svgIcon('external', 13));
     cta.setAttribute('aria-label', `${data.ctaLabel} — ${data.brandName}`);
     cta.addEventListener('click', () => this.handleClick());
 
-    if (this.layout === 'compact') {
+    if (this.layout === 'banner') {
+      copy.append(head, title);
+      root.append(mediaBox, copy, cta);
+    } else if (this.layout === 'compact' || this.layout === 'feed') {
       copy.append(head, title, body, cta);
       root.append(mediaBox, copy);
     } else {

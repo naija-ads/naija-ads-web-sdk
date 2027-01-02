@@ -1,10 +1,12 @@
 /**
- * Zero-guesswork drop-in slot mounting (`ads.mount()`) for Banner, Native,
- * and Audio (inline or viewport-docked) placements (ADR 0028). Video ads
+ * Zero-guesswork drop-in slot mounting (`ads.mount()`) for Banner (inline,
+ * sticky top/bottom website anchor, desktop side rail, or HUD corner), Native,
+ * and Audio (inline or viewport-docked) placements (ADR 0028, v0.6). Video ads
  * (`interstitial` and `rewarded`) always render full-screen via
  * `preloadInterstitial()` / `preloadRewarded()`.
  */
 import type { AudioAd } from './audio';
+import { isOutOfPageBannerPosition } from './banner';
 import type { BannerAd } from './banner';
 import { isNaijaAdsError } from './errors';
 import type { NaijaAds } from './index';
@@ -13,8 +15,11 @@ import type { AdTheme } from './theme';
 import type {
   AudioPlaybackMode,
   AudioUILayout,
+  BannerFrameStyle,
   BannerLayout,
+  BannerPosition,
   NativeLayout,
+  SlotPlaceholder,
 } from './types';
 
 export type InlineAdFormat = 'banner' | 'native' | 'audio';
@@ -23,10 +28,22 @@ export type MountedInstance = BannerAd | NativeAd | AudioAd;
 export interface MountOptions {
   placementId: string;
   format: InlineAdFormat;
-  /** Banner layout ('anchored' | 'inline'). Omit to let the server's placement config decide. */
+  /** Banner layout ('anchored' | 'inline'). Omit to let placement config or `bannerPosition` decide. */
   bannerLayout?: BannerLayout;
-  /** Native card preset ('card' | 'compact' | 'tile'). Default 'card'. */
+  /** Banner viewport or inline positioning ('inline' | 'top-anchor' | 'bottom-anchor' | 'left-rail' | 'right-rail' | HUD corners). */
+  bannerPosition?: BannerPosition;
+  /** Viewport edge offset in CSS px for rail / HUD banner positions. */
+  bannerOffset?: { x?: number; y?: number };
+  /** Show collapse chevron tab on sticky `top-anchor` / `bottom-anchor` bars (default true). */
+  bannerCollapsible?: boolean;
+  /** Reserve matching `document.body` padding for sticky `top-anchor` / `bottom-anchor` bars (default true). */
+  bannerReserveBodySpace?: boolean;
+  /** Sponsored attribution framing for banners ('overlay' | 'labeled' | 'clean'). */
+  bannerFrameStyle?: BannerFrameStyle;
+  /** Native card preset ('card' | 'compact' | 'tile' | 'feed' | 'banner'). Default 'card'. */
   nativeLayout?: NativeLayout;
+  /** Pre-paint CLS reservation for inline website slots ('reserve' | 'skeleton' | 'none'). */
+  placeholder?: SlotPlaceholder;
   /** Back-compat audio shorthand ('card' | 'ambient'). Overridden by `audioUi.layout` when set. */
   audioPlaybackMode?: AudioPlaybackMode;
   /** Audio native UI layout & viewport-docking options (card, ambient, pill, strip, split + dock position). */
@@ -51,6 +68,41 @@ export interface MountedAd {
   refresh(): Promise<void>;
   /** Cancels any pending mount and destroys the mounted ad cleanly. */
   destroy(): void;
+}
+
+export function applySlotPlaceholder(
+  slot: HTMLElement | undefined | null,
+  mode: SlotPlaceholder | undefined,
+  layout?: BannerLayout | NativeLayout,
+): () => void {
+  if (!slot || !mode || mode === 'none' || typeof document === 'undefined') return () => {};
+  const prevMinHeight = slot.style.minHeight;
+  const reservedPx =
+    layout === 'anchored' || layout === 'banner'
+      ? '60px'
+      : layout === 'compact'
+        ? '96px'
+        : '250px';
+  if (!prevMinHeight) slot.style.minHeight = reservedPx;
+
+  let skel: HTMLElement | null = null;
+  if (mode === 'skeleton') {
+    skel = document.createElement('div');
+    skel.setAttribute('data-naija-placeholder', '1');
+    skel.setAttribute('aria-hidden', 'true');
+    skel.style.cssText =
+      `width:100%;min-height:${reservedPx};border-radius:12px;` +
+      'background:rgba(148,163,184,.12);border:1px solid rgba(148,163,184,.16);';
+    slot.appendChild(skel);
+  }
+
+  let cleaned = false;
+  return (): void => {
+    if (cleaned) return;
+    cleaned = true;
+    skel?.remove();
+    slot.style.minHeight = prevMinHeight;
+  };
 }
 
 function resolveContainer(target: HTMLElement | string | null | undefined): HTMLElement | null {
@@ -84,11 +136,14 @@ export function mountSlot(
   const isDockedAudio =
     options.format === 'audio' &&
     Boolean(options.audioUi?.position && options.audioUi.position !== 'inline');
+  const isDockedBanner =
+    options.format === 'banner' && isOutOfPageBannerPosition(options.bannerPosition);
+  const isOutOfPage = isDockedAudio || isDockedBanner;
 
   const ready = (async (): Promise<MountedInstance | null> => {
     const container = resolveContainer(target);
-    if (!container && !isDockedAudio) {
-      const err = new Error(`NaijaAds.mount(): target container not found.`);
+    if (!container && !isOutOfPage) {
+      const err = new Error('NaijaAds.mount(): target container not found.');
       options.onError?.(err);
       return null;
     }
@@ -101,17 +156,28 @@ export function mountSlot(
 
     // If a newly inserted DOM node hasn't been laid out yet, wait one frame so
     // adaptive/fluid banners measure real width instead of failing with 0px.
-    if (options.format === 'banner' && container && container.getBoundingClientRect().width <= 0) {
+    if (options.format === 'banner' && !isDockedBanner && container && container.getBoundingClientRect().width <= 0) {
       await nextFrame();
       if (destroyed) return null;
     }
+
+    const clearNativePlaceholder =
+      options.format === 'native'
+        ? applySlotPlaceholder(container, options.placeholder, options.nativeLayout)
+        : () => {};
 
     try {
       let ad: MountedInstance;
       if (options.format === 'banner') {
         ad = await ads.loadBanner(options.placementId, {
-          container: container!,
+          container: isDockedBanner ? undefined : container!,
           layout: options.bannerLayout,
+          position: options.bannerPosition,
+          offset: options.bannerOffset,
+          collapsible: options.bannerCollapsible,
+          reserveBodySpace: options.bannerReserveBodySpace,
+          frameStyle: options.bannerFrameStyle,
+          placeholder: options.placeholder,
           refreshIntervalMs: options.refreshIntervalMs,
           theme,
           signal: cancel.signal,
@@ -133,6 +199,7 @@ export function mountSlot(
         });
       }
 
+      clearNativePlaceholder();
       if (destroyed) {
         ad.destroy();
         return null;
@@ -144,9 +211,10 @@ export function mountSlot(
       options.onFill?.(ad);
       return ad;
     } catch (err) {
+      clearNativePlaceholder();
       if (destroyed) return null;
       if (isNaijaAdsError(err) && err.code === 'no_fill') {
-        if (container && collapseOnNoFill) {
+        if (container && !isOutOfPage && collapseOnNoFill) {
           collapsed.set(container, container.style.display);
           container.style.display = 'none';
         }

@@ -1,29 +1,39 @@
 /**
- * Naija Ads Web SDK v0.5 — public surface:
+ * 9ja Ads Web SDK v0.6 — public surface:
  *   NaijaAds.initialize({ appId, baseUrl?, mode?, theme? })
+ *   NaijaAds.configureAds({ appId, ... })                          // page-wide defaults for <naija-ad>
  *   NaijaAds.createAds({ appId, ... })
- *   ads.mount(containerOrSelector, { placementId, format, ... })   // zero-guesswork inline/docked mount (banner, native, audio, video)
- *   defineNaijaAdElement()                                         // declarative <naija-ad> element
+ *   ads.mount(containerOrSelector, { placementId, format, ... })   // zero-guesswork inline/docked/anchor mount
+ *   defineNaijaAdElement()                                         // reactive declarative <naija-ad> element
  *   ads.loadBanner / loadNative / loadAudio / loadInterstitial / loadRewarded
  *   ads.preloadInterstitial / preloadRewarded                      // AdMob-style preload (null on no_fill)
+ *   ads.on('overlay:open' | 'overlay:close', handler)              // pause/resume game loop or website audio
  *   ads.destroyAll()
  *
  * Everything money- or auction-related happens server-side; this SDK only
  * requests, renders, attests and reports (AGENTS.md §6.4). APP_ID is public;
  * no secret ever lives here (§6.7).
  */
-import type { AdDeps } from './base';
-import type { BaseAd } from './base';
+import type { AdDeps, AdEventHandler, BaseAd } from './base';
+import { Emitter } from './base';
 import { AudioAd } from './audio';
 import type { AudioOptions } from './audio';
-import { BannerAd, DEFAULT_REFRESH_MS, MIN_REFRESH_MS, validateBannerOptions } from './banner';
+import {
+  BannerAd,
+  DEFAULT_REFRESH_MS,
+  MIN_REFRESH_MS,
+  defaultWidthForBannerPosition,
+  inferBannerLayout,
+  isOutOfPageBannerPosition,
+  validateBannerOptions,
+} from './banner';
 import type { BannerOptions } from './banner';
 import { ApiClient } from './client';
 import { defineNaijaAdElement as registerCustomElement } from './element';
 import { isNaijaAdsError, NaijaAdsError } from './errors';
 import { InterstitialAd } from './interstitial';
 import type { InterstitialOptions } from './interstitial';
-import { mountSlot } from './mount';
+import { applySlotPlaceholder, mountSlot } from './mount';
 import type { InlineAdFormat, MountedAd, MountedInstance, MountOptions } from './mount';
 import { NativeAd } from './native';
 import type { NativeAssetSnapshot, NativeOptions } from './native';
@@ -37,6 +47,7 @@ import type {
   AdMode,
   AdResponse,
   AdType,
+  BannerLayout,
   DeviceType,
 } from './types';
 import { VERSION } from './version';
@@ -56,7 +67,9 @@ export type {
   AudioLayout,
   AudioPlaybackMode,
   AudioUILayout,
+  BannerFrameStyle,
   BannerLayout,
+  BannerPosition,
   BannerScaling,
   Creative,
   DeviceType,
@@ -64,6 +77,7 @@ export type {
   NativeAssets,
   NativeLayout,
   RewardResult,
+  SlotPlaceholder,
   TrackInfo,
   VideoCard,
   VideoCompanionLayout,
@@ -71,6 +85,7 @@ export type {
   VideoEndCardPosition,
   VideoHudAlign,
   VideoHudPosition,
+  VideoLayoutPreset,
   VideoUILayout,
   ViewportOrientation,
 } from './types';
@@ -101,9 +116,25 @@ export interface NaijaAdsConfig {
   theme?: AdTheme;
 }
 
+export interface OverlayEvent {
+  adType: 'interstitial' | 'rewarded';
+  placementId: string;
+  impressionId: string;
+}
+
+export interface SdkEventMap {
+  'overlay:open': OverlayEvent;
+  'overlay:close': OverlayEvent;
+  [event: string]: unknown;
+}
+
 export interface NaijaAds {
   readonly sessionId: string;
-  /** Zero-guesswork drop-in inline/docked mount (auto-measures, auto-themes, collapses cleanly on no_fill). */
+  /** Subscribe to SDK-level lifecycle events (`overlay:open`, `overlay:close`). */
+  on<K extends keyof SdkEventMap>(event: K, handler: AdEventHandler<SdkEventMap[K]>): this;
+  /** Unsubscribe from SDK-level lifecycle events. */
+  off<K extends keyof SdkEventMap>(event: K, handler: AdEventHandler<SdkEventMap[K]>): this;
+  /** Zero-guesswork drop-in inline/docked/anchor mount (auto-measures, auto-themes, collapses cleanly on no_fill). */
   mount(target: HTMLElement | string | null, options: MountOptions): MountedAd;
   loadBanner(placementId: string, options?: BannerOptions): Promise<BannerAd>;
   loadInterstitial(placementId: string, options?: InterstitialOptions): Promise<InterstitialAd>;
@@ -119,6 +150,20 @@ export interface NaijaAds {
 }
 
 let instance: Impl | null = null;
+let configuredDefaults: Partial<NaijaAdsConfig> | null = null;
+
+/**
+ * Sets page-wide defaults (`appId`, `mode`, `baseUrl`, `theme`) consumed
+ * automatically by `<naija-ad>` Web Components when individual tags omit them.
+ */
+export function configureAds(config: Partial<NaijaAdsConfig>): void {
+  configuredDefaults = { ...configuredDefaults, ...config };
+}
+
+/** Returns any page-wide defaults set via `configureAds()` or `initialize()`. */
+export function getConfiguredAds(): Partial<NaijaAdsConfig> | null {
+  return configuredDefaults ? { ...configuredDefaults } : null;
+}
 
 function validateAndCreate(config: NaijaAdsConfig): Impl {
   if (typeof config?.appId !== 'string' || config.appId.length === 0 || config.appId.length > 128) {
@@ -158,12 +203,13 @@ export function createAds(config: NaijaAdsConfig): NaijaAds {
 
 /** Registers the declarative `<naija-ad>` custom HTML element in the current window. */
 export function defineNaijaAdElement(tagName = 'naija-ad'): void {
-  registerCustomElement((cfg) => createAds(cfg), tagName);
+  registerCustomElement((cfg) => createAds(cfg), tagName, getConfiguredAds);
 }
 
-/** Creates (or replaces) the global SDK instance. `mode` defaults to 'test'. */
+/** Creates (or replaces) the global SDK instance and updates `<naija-ad>` page defaults. `mode` defaults to 'test'. */
 export function initialize(config: NaijaAdsConfig): NaijaAds {
   const next = validateAndCreate(config);
+  configuredDefaults = { ...config };
   instance?.destroyAll();
   instance = next;
   return instance;
@@ -190,6 +236,7 @@ class Impl implements NaijaAds {
   private readonly client: ApiClient;
   private readonly defaultTheme?: AdTheme;
   private readonly ads = new Set<BaseAd>();
+  private readonly events = new Emitter();
   /** Bumped by destroyAll() so loads still in flight cannot render afterwards. */
   private epoch = 0;
 
@@ -197,6 +244,16 @@ class Impl implements NaijaAds {
     this.client = client;
     this.sessionId = sessionId;
     this.defaultTheme = defaultTheme;
+  }
+
+  on<K extends keyof SdkEventMap>(event: K, handler: AdEventHandler<SdkEventMap[K]>): this {
+    this.events.on(String(event), handler as AdEventHandler);
+    return this;
+  }
+
+  off<K extends keyof SdkEventMap>(event: K, handler: AdEventHandler<SdkEventMap[K]>): this {
+    this.events.off(String(event), handler as AdEventHandler);
+    return this;
   }
 
   private mergeTheme(slotTheme?: AdTheme): AdTheme | undefined {
@@ -210,41 +267,58 @@ class Impl implements NaijaAds {
 
   async loadBanner(placementId: string, options: BannerOptions = {}): Promise<BannerAd> {
     validateBannerOptions(options);
-    const requestFor = (slot: HTMLElement | null, layout = options.layout): Promise<AdResponse> => {
-      const width = options.widthDp ?? measureWidthDp(slot);
-      if (slot && width === undefined) {
-        return Promise.reject(new NaijaAdsError(
-          'invalid_config',
-          'The banner container has no measurable width. Render it in layout before calling loadBanner().',
-        ));
+    const outOfPage = isOutOfPageBannerPosition(options.position);
+    const inferredLayout: BannerLayout | undefined = inferBannerLayout(options);
+    const clearPlaceholder = !outOfPage
+      ? applySlotPlaceholder(options.container, options.placeholder, inferredLayout)
+      : () => {};
+
+    try {
+      const requestFor = (slot: HTMLElement | null, layout = inferredLayout): Promise<AdResponse> => {
+        const width =
+          options.widthDp ??
+          (outOfPage ? defaultWidthForBannerPosition(options.position) : measureWidthDp(slot));
+        if (slot && !outOfPage && width === undefined) {
+          return Promise.reject(new NaijaAdsError(
+            'invalid_config',
+            'The banner container has no measurable width. Render it in layout before calling loadBanner().',
+          ));
+        }
+        return this.request(
+          placementId,
+          'banner',
+          width,
+          width === undefined ? undefined : slotHeightDp(layout, outOfPage ? null : slot, options.maxHeightDp),
+          options.deviceType ?? detectDeviceType(),
+          options.signal,
+        );
+      };
+      const response = await requestFor(options.container ?? null);
+      const resolvedLayout = response.bannerLayout ?? inferredLayout;
+      let adRef: BannerAd | undefined;
+      const deps: BannerDepsInternal = {
+        client: this.client,
+        sessionId: this.sessionId,
+        response,
+        onDestroy: () => {
+          if (adRef) this.ads.delete(adRef);
+        },
+        reload: (slot) => requestFor(slot, resolvedLayout),
+      };
+      const ad = new BannerAd(deps, placementId, {
+        ...options,
+        layout: resolvedLayout,
+        theme: this.mergeTheme(options.theme),
+      });
+      adRef = ad;
+      this.ads.add(ad);
+      if (options.container || outOfPage) {
+        await this.present(ad, () => ad.show(options.container), options.signal);
       }
-      return this.request(
-        placementId,
-        'banner',
-        width,
-        width === undefined ? undefined : slotHeightDp(layout, slot, options.maxHeightDp),
-        options.deviceType ?? detectDeviceType(),
-        options.signal,
-      );
-    };
-    const response = await requestFor(options.container ?? null);
-    const resolvedLayout = response.bannerLayout ?? options.layout;
-    let adRef: BannerAd | undefined;
-    const deps: BannerDepsInternal = {
-      client: this.client,
-      sessionId: this.sessionId,
-      response,
-      onDestroy: () => {
-        if (adRef) this.ads.delete(adRef);
-      },
-      reload: (slot) => requestFor(slot, resolvedLayout),
-    };
-    const ad = new BannerAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
-    adRef = ad;
-    this.ads.add(ad);
-    const { container } = options;
-    if (container) await this.present(ad, () => ad.show(container), options.signal);
-    return ad;
+      return ad;
+    } finally {
+      clearPlaceholder();
+    }
   }
 
   async loadInterstitial(placementId: string, options: InterstitialOptions = {}): Promise<InterstitialAd> {
@@ -258,7 +332,25 @@ class Impl implements NaijaAds {
         if (adRef) this.ads.delete(adRef);
       },
     };
-    const ad = new InterstitialAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
+    const ad = new InterstitialAd(
+      deps,
+      placementId,
+      { ...options, theme: this.mergeTheme(options.theme) },
+      {
+        onOverlayOpen: () =>
+          this.events.emit('overlay:open', {
+            adType: 'interstitial',
+            placementId,
+            impressionId: ad.impressionId,
+          }),
+        onOverlayClose: () =>
+          this.events.emit('overlay:close', {
+            adType: 'interstitial',
+            placementId,
+            impressionId: ad.impressionId,
+          }),
+      },
+    );
     adRef = ad;
     this.ads.add(ad);
     return ad;
@@ -284,7 +376,25 @@ class Impl implements NaijaAds {
         if (adRef) this.ads.delete(adRef);
       },
     };
-    const ad = new RewardedAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
+    const ad = new RewardedAd(
+      deps,
+      placementId,
+      { ...options, theme: this.mergeTheme(options.theme) },
+      {
+        onOverlayOpen: () =>
+          this.events.emit('overlay:open', {
+            adType: 'rewarded',
+            placementId,
+            impressionId: ad.impressionId,
+          }),
+        onOverlayClose: () =>
+          this.events.emit('overlay:close', {
+            adType: 'rewarded',
+            placementId,
+            impressionId: ad.impressionId,
+          }),
+      },
+    );
     adRef = ad;
     this.ads.add(ad);
     return ad;

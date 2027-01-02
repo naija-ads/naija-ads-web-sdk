@@ -405,4 +405,67 @@ describe('BannerAd', () => {
     await refresh.catch(() => {});
     expect(container.children).toHaveLength(0);
   });
+
+  it('v0.6 sticky bottom-anchor reserves body padding, collapses cleanly on chevron toggle, and restores on destroy', async () => {
+    stubFetch({
+      fill: true,
+      test: true,
+      impression_id: 'imp_anchor_1',
+      ad_type: 'banner',
+      banner_size: '320x50',
+      expires_in: 600,
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
+    document.body.style.paddingBottom = '';
+
+    const ad = await getInitialized().loadBanner('pl_anchor', {
+      position: 'bottom-anchor',
+      refreshIntervalMs: 0,
+    });
+    const host = document.body.querySelector<HTMLElement>('[data-naija-ads="banner"][data-banner-position="bottom-anchor"]');
+    expect(host).toBeTruthy();
+    expect(host?.dataset.display).toBe('anchor');
+    expect(document.body.style.paddingBottom).toBe('64px');
+
+    const root = getRenderRootForTests(host!)!;
+    const toggle = root.querySelector<HTMLButtonElement>('.naija-anchor-toggle');
+    expect(toggle).toBeTruthy();
+
+    // Collapse sticky bar -> body padding restored while collapsed
+    toggle!.click();
+    expect(root.querySelector('.naija-anchor-collapsed')).toBeTruthy();
+    expect(document.body.style.paddingBottom).toBe('');
+
+    // Expand sticky bar -> body padding re-applied
+    toggle!.click();
+    expect(root.querySelector('.naija-anchor-collapsed')).toBeNull();
+    expect(document.body.style.paddingBottom).toBe('64px');
+
+    ad.destroy();
+    expect(document.body.style.paddingBottom).toBe('');
+    expect(document.body.querySelector('[data-banner-position="bottom-anchor"]')).toBeNull();
+  });
+
+  it('v0.6 frameStyle labeled renders non-occluding header attribution and cleans up skeleton placeholder', async () => {
+    stubFetch({
+      fill: true,
+      test: true,
+      impression_id: 'imp_lbl',
+      ad_type: 'banner',
+      banner_size: '300x250',
+      expires_in: 600,
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
+    const ad = await getInitialized().loadBanner('pl_inline', {
+      container,
+      layout: 'inline',
+      frameStyle: 'labeled',
+      placeholder: 'skeleton',
+      refreshIntervalMs: 0,
+    });
+    expect(container.querySelector('[data-naija-placeholder]')).toBeNull();
+    const root = bannerRoot(container);
+    expect(root.querySelector('.naija-banner-label')?.textContent).toBe('Test ad');
+    ad.destroy();
+  });
 });
