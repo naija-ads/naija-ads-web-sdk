@@ -22,7 +22,10 @@ export type {
   AdResponseWire,
   AdType,
   AudioPlaybackMode,
+  AudioUILayout,
+  BannerFrameStyle,
   BannerLayout,
+  BannerPosition,
   Creative,
   CreativeWire,
   DeviceType,
@@ -34,7 +37,10 @@ export type {
   NativeWire,
   RewardResult,
   RewardWire,
+  SlotPlaceholder,
   TrackInfo,
   TrackWire,
+  VideoLayoutPreset,
+  VideoUILayout,
 } from './types';
 export { uuid } from './uuid';

@@ -11,8 +11,41 @@ export type DeviceType = 'phone' | 'tablet' | 'desktop';
 export type ViewportOrientation = 'portrait' | 'landscape';
 export type BannerLayout = 'anchored' | 'inline';
 export type BannerScaling = 'fixed' | 'fluid';
-export type NativeLayout = 'card' | 'compact' | 'tile';
+export type NativeLayout = 'card' | 'compact' | 'tile' | 'feed' | 'banner';
 export type AudioPlaybackMode = 'card' | 'ambient';
+
+/**
+ * Standardized website & game banner positioning modeled on Google Publisher Tag
+ * (`TOP_ANCHOR`, `BOTTOM_ANCHOR`, `LEFT_SIDE_RAIL`, `RIGHT_SIDE_RAIL`) and
+ * Unity / AdMob (`BannerPosition` 7-point HUD anchors).
+ */
+export type BannerPosition =
+  | 'inline'
+  | 'top-anchor'
+  | 'bottom-anchor'
+  | 'left-rail'
+  | 'right-rail'
+  | 'top-left'
+  | 'top-center'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-center'
+  | 'bottom-right';
+
+/** Controls how the mandatory Sponsored attribution sits around a banner frame. */
+export type BannerFrameStyle = 'clean' | 'labeled' | 'overlay';
+
+/** Controls pre-fill layout reservation to prevent Cumulative Layout Shift (CLS) on websites. */
+export type SlotPlaceholder = 'reserve' | 'skeleton' | 'none';
+
+/**
+ * Full-screen video presentation preset:
+ *  - `'auto'` (default): YouTube In-Stream layout on landscape/desktop, AdMob/Shorts docked layout on portrait mobile.
+ *  - `'youtube'`: Bottom-left single-row advertiser chip + bottom-right Skip dock above progress scrubber.
+ *  - `'admob'`: Top-right SVG radial countdown ring -> Close/Claim + bottom full-width glass bar.
+ *  - `'minimal'`: Ultra-clean pill CTA + top HUD only.
+ */
+export type VideoLayoutPreset = 'auto' | 'youtube' | 'admob' | 'minimal';
 
 /** Full-screen native UI & positioning controls for Video ads (Interstitial & Rewarded). */
 export type VideoHudPosition = 'top' | 'bottom';
@@ -22,13 +55,15 @@ export type VideoCompanionLayout = 'bar' | 'card' | 'pill';
 export type VideoEndCardPosition = 'center' | 'bottom-sheet' | 'top-sheet';
 
 export interface VideoUILayout {
+  /** High-level layout preset ('auto' | 'youtube' | 'admob' | 'minimal'). Default 'auto'. */
+  preset?: VideoLayoutPreset;
   /** Vertical placement of the HUD bar (Sponsored + Skip/Reward + Close). Default 'top'. */
   hudPosition?: VideoHudPosition;
   /** Horizontal arrangement of the HUD bar ('split' | 'left' | 'right'). Default 'split'. */
   hudAlign?: VideoHudAlign;
-  /** Placement of the native sponsor overlay during full-screen playback. Default 'bottom'. */
+  /** Placement of the native sponsor overlay during full-screen playback. */
   companionPosition?: VideoCompanionPosition;
-  /** Native UI layout for the sponsor overlay ('bar' | 'card' | 'pill'). Default 'bar'. */
+  /** Native UI layout for the sponsor overlay ('bar' | 'card' | 'pill'). */
   companionLayout?: VideoCompanionLayout;
   /** Post-video End Card placement ('center' | 'bottom-sheet' | 'top-sheet'). Default 'center'. */
   endCardPosition?: VideoEndCardPosition;
@@ -60,6 +95,8 @@ export interface AudioUILayout {
   offset?: { x?: number; y?: number };
   /** Custom CTA button label (default 'Visit'). */
   ctaLabel?: string;
+  /** Allow website visitors to collapse a docked audio player into a compact mini-pill (default true when docked). */
+  collapsible?: boolean;
 }
 
 // ---------------------------------------------------------------------------

@@ -265,4 +265,62 @@ describe('InterstitialAd', () => {
     ackImpression();
     await until(() => eventBodies(fetchMock as never).some((b) => b.event_type === 'click' && b.impression_id === 'imp_fast'));
   });
+
+  it('v0.6 youtube preset: derives clean domain + monogram when video_card is omitted, renders radial ring, emits overlay hooks, and auto-pauses on tab hide', async () => {
+    stubFetch({
+      fill: true,
+      test: false,
+      impression_id: 'imp_yt_1',
+      ad_type: 'interstitial',
+      expires_in: 600,
+      creative: {
+        kind: 'video',
+        mime_type: 'video/mp4',
+        url: 'http://cdn/seeker.mp4',
+        duration_ms: 15_000,
+        skip_after_ms: 5_000,
+      },
+      click_url: 'https://www.seekerexchange.com/swap',
+      render_token: 'tok_yt',
+    });
+    const ads = initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+    const overlayLog: string[] = [];
+    ads.on('overlay:open', (ev) => overlayLog.push(`open:${ev.adType}:${ev.impressionId}`));
+    ads.on('overlay:close', (ev) => overlayLog.push(`close:${ev.adType}:${ev.impressionId}`));
+
+    const ad = await ads.loadInterstitial('pl_int', { ui: { preset: 'youtube' } });
+    expect(ad.assets.domain).toBe('seekerexchange.com');
+    expect(ad.assets.headline).toBe('seekerexchange.com');
+
+    const pending = ad.show();
+    await flush();
+    expect(overlayLog).toEqual(['open:interstitial:imp_yt_1']);
+
+    const root = overlayRoot('interstitial');
+    expect(root.querySelector('.naija-companion-yt-left')).toBeTruthy();
+    expect(root.querySelector('.naija-skip-dock')).toBeTruthy();
+    expect(root.querySelector('.naija-radial')).toBeTruthy();
+    expect(root.querySelector('.naija-monogram')?.textContent).toBe('S');
+    expect(root.textContent).not.toContain('Visit advertiser');
+    expect(root.textContent).not.toContain('Tap below to explore this offer.');
+
+    const video = root.querySelector('video')!;
+    video.dispatchEvent(new Event('loadeddata'));
+    await flush();
+    video.dispatchEvent(new Event('playing'));
+
+    // Tab visibility change auto-pauses video
+    Object.defineProperty(video, 'paused', { value: false, configurable: true });
+    const pauseSpy = vi.spyOn(video, 'pause');
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(pauseSpy).toHaveBeenCalled();
+    Object.defineProperty(document, 'hidden', { value: false, configurable: true });
+
+    video.dispatchEvent(new Event('ended'));
+    await until(() => Boolean(root.querySelector('.naija-endcard')));
+    root.querySelector<HTMLButtonElement>('.naija-endcard-done')!.click();
+    await pending;
+    expect(overlayLog).toEqual(['open:interstitial:imp_yt_1', 'close:interstitial:imp_yt_1']);
+  });
 });

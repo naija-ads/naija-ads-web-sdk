@@ -18,6 +18,9 @@ export const FORMAT_SPECS = {
       anchored: ['320x50', '320x100', '468x60', '728x90', '970x90'],
       inline: ['300x250', '300x300', '250x250', '336x280'],
     },
+    positions: ['inline', 'bottom-anchor', 'top-anchor', 'left-rail', 'right-rail', 'top-left', 'top-center', 'top-right', 'bottom-left', 'bottom-center', 'bottom-right'],
+    frame_styles: ['overlay', 'labeled', 'clean'],
+    placeholders: ['none', 'reserve', 'skeleton'],
     fluid_inline_scaling: 'Inline 300x300 and 300x250 fluidly downscale (up to 35% with aspect ratio preserved) to fill 200-299px containers cleanly; 250x250 is legacy-supported.',
     media_rules: 'PNG/JPEG (1x, 2x, 3x up to 1 MB) or animated GIF (exact 1x up to 3 MB). 2x retina PNG recommended (e.g. 640x100, 600x500, 600x600, 1456x180). Never mix anchored and inline sizes.',
     events: ['impression', 'click', 'viewability'],
@@ -27,8 +30,9 @@ export const FORMAT_SPECS = {
     ad_type: 'interstitial',
     floor_cpm_kobo: 120000,
     floor_cpm_ngn: 1200,
-    media_rules: 'Always full-screen PNG/JPEG (>=320x480, <=1 MB) or MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB) with poster. Sound plays automatically ON (no mute toggle). Customizable native full-screen overlay positioning (HUD, Sponsor Bar/Card/Pill, End Card) + AdTheme tokens, optional alt_file orientation cut, and 5s default Skip Ad timer.',
+    media_rules: 'Always full-screen PNG/JPEG (>=320x480, <=1 MB) or MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB) with poster. True 100vw x 100dvh edge-to-edge full-bleed stage with YouTube In-Stream (landscape) & AdMob (portrait) presets, SVG radial countdown ring, smart domain/monogram chip, sound automatically ON (no mute toggle), and 5s default Skip Ad timer.',
     positioning_options: {
+      preset: ['auto', 'youtube', 'admob', 'minimal'],
       hudPosition: ['top', 'bottom'],
       hudAlign: ['split', 'left', 'right'],
       companionPosition: ['bottom', 'top', 'floating-left', 'floating-right', 'hidden'],
@@ -43,8 +47,9 @@ export const FORMAT_SPECS = {
     ad_type: 'rewarded',
     floor_cpm_kobo: 160000,
     floor_cpm_ngn: 1600,
-    media_rules: 'Always full-screen MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB; 15-30s recommended) with poster. Sound plays automatically ON. Customizable native full-screen overlay positioning (HUD, Sponsor Bar/Card/Pill, End Card) + AdTheme tokens (default CTA "Visit"). Cancel button stays locked until 50% watched; reward unlocks halfway server-side and transitions to End Card. Grant reward ONLY when outcome.status === "confirmed" and server verifies outcome.rewardToken.',
+    media_rules: 'Always full-screen MP4 H.264 (Baseline/Main/High) + AAC video (<=60s, <=25 MB; 15-30s recommended) with poster. True 100vw x 100dvh edge-to-edge full-bleed stage with YouTube In-Stream & AdMob presets, SVG radial countdown ring (no dead cancel button while locked), sound automatically ON, and halfway (50%) server-enforced reward unlock + End Card. Grant reward ONLY when outcome.status === "confirmed" and server verifies outcome.rewardToken.',
     positioning_options: {
+      preset: ['auto', 'youtube', 'admob', 'minimal'],
       hudPosition: ['top', 'bottom'],
       hudAlign: ['split', 'left', 'right'],
       companionPosition: ['bottom', 'top', 'floating-left', 'floating-right', 'hidden'],
@@ -74,8 +79,8 @@ export const FORMAT_SPECS = {
     ad_type: 'native',
     floor_cpm_kobo: 60000,
     floor_cpm_ngn: 600,
-    layouts: ['card', 'compact', 'tile'],
-    media_rules: 'PNG/JPEG hero (>=300x150, 1200x628 recommended, <=1 MB) + optional brand icon (>=64x64, <=256 KB) + plain-text headline (2-70), body (10-180), cta_label (2-28), brand_name (2-50). Themeable via AdTheme inside closed Shadow DOM (ADR 0027).',
+    layouts: ['card', 'compact', 'tile', 'feed', 'banner'],
+    media_rules: 'PNG/JPEG hero (>=300x150, 1200x628 recommended, <=1 MB) + optional brand icon (>=64x64, <=256 KB; monogram auto-generated when omitted) + plain-text headline (2-70), body (10-180), cta_label (2-28), brand_name (2-50). Container-query responsive across card, compact, tile, feed, and banner presets inside closed Shadow DOM (ADR 0027, v0.6).',
     events: ['impression', 'click', 'viewability'],
     viewability: '>=50% visible for >=1000ms',
   },
@@ -89,9 +94,12 @@ export function generateIntegrationSnippet({
   mode = 'test',
   themeMode = 'auto',
   ambientAudio = false,
-  videoCompanionLayout = 'bar',
-  videoCompanionPosition = 'bottom',
-  videoHudPosition = 'top',
+  bannerPosition = 'inline',
+  nativeLayout = 'card',
+  videoPreset = 'auto',
+  videoCompanionLayout,
+  videoCompanionPosition,
+  videoHudPosition,
   videoEndCardPosition = 'center',
   audioLayout,
   audioPosition = 'inline',
@@ -104,6 +112,9 @@ export function generateIntegrationSnippet({
         : `{ mode: 'auto', accentColor: '#008751', borderRadius: 12 }`;
 
   const resolvedAudioLayout = audioLayout ?? (ambientAudio ? 'ambient' : 'card');
+  const isOutOfPageBanner = bannerPosition && bannerPosition !== 'inline';
+  const inferredBannerLayout =
+    bannerPosition === 'top-anchor' || bannerPosition === 'bottom-anchor' ? 'anchored' : 'inline';
 
   if (
     framework === 'html' &&
@@ -111,15 +122,15 @@ export function generateIntegrationSnippet({
   ) {
     const layoutAttr =
       format === 'banner'
-        ? ` layout="inline"`
+        ? `${isOutOfPageBanner ? ` position="${bannerPosition}"` : ` layout="${inferredBannerLayout}" placeholder="skeleton"`}`
         : format === 'native'
-          ? ` layout="card"`
+          ? ` layout="${nativeLayout}" placeholder="skeleton"`
           : ` layout="${resolvedAudioLayout}"${audioPosition !== 'inline' ? ` position="${audioPosition}"` : ''}`;
-    return `<script type="module" src="https://cdn.jsdelivr.net/npm/naija-ads-web-sdk@0.5/dist/element.js"></script>
+    return `<script type="module" src="https://cdn.jsdelivr.net/npm/naija-ads-web-sdk@0.6/dist/element.js"></script>
+<meta name="naija-ads-app-id" content="${appId}" />
 
-<!-- Zero size-guessing: native positioning, auto light/dark theme, collapses cleanly on no_fill -->
+<!-- Zero size-guessing: GPT/AdMob positioning, auto light/dark theme, collapses cleanly on no_fill -->
 <naija-ad
-  app-id="${appId}"
   placement-id="${placementId}"
   format="${format}"${layoutAttr}
   mode="${mode}"
@@ -129,12 +140,20 @@ export function generateIntegrationSnippet({
   }
 
   const audioUiArg = `{ layout: '${resolvedAudioLayout}'${audioPosition !== 'inline' ? `, position: '${audioPosition}'` : ''} }`;
-  const videoUiArg = `{ hudPosition: '${videoHudPosition}', companionPosition: '${videoCompanionPosition}', companionLayout: '${videoCompanionLayout}', endCardPosition: '${videoEndCardPosition}' }`;
+  const videoParts = [`preset: '${videoPreset}'`];
+  if (videoHudPosition) videoParts.push(`hudPosition: '${videoHudPosition}'`);
+  if (videoCompanionPosition) videoParts.push(`companionPosition: '${videoCompanionPosition}'`);
+  if (videoCompanionLayout) videoParts.push(`companionLayout: '${videoCompanionLayout}'`);
+  if (videoEndCardPosition) videoParts.push(`endCardPosition: '${videoEndCardPosition}'`);
+  const videoUiArg = `{ ${videoParts.join(', ')} }`;
+
   const loadCall =
     format === 'banner'
-      ? `ads.mount(container, { placementId: '${placementId}', format: 'banner', bannerLayout: 'inline', theme: ${themeSnippet} })`
+      ? isOutOfPageBanner
+        ? `ads.mount(null, { placementId: '${placementId}', format: 'banner', bannerPosition: '${bannerPosition}', theme: ${themeSnippet} })`
+        : `ads.mount(container, { placementId: '${placementId}', format: 'banner', bannerLayout: '${inferredBannerLayout}', placeholder: 'skeleton', theme: ${themeSnippet} })`
       : format === 'native'
-        ? `ads.mount(container, { placementId: '${placementId}', format: 'native', nativeLayout: 'card', theme: ${themeSnippet} })`
+        ? `ads.mount(container, { placementId: '${placementId}', format: 'native', nativeLayout: '${nativeLayout}', placeholder: 'skeleton', theme: ${themeSnippet} })`
         : format === 'audio'
           ? `ads.mount(${audioPosition !== 'inline' ? 'null' : 'container'}, { placementId: '${placementId}', format: 'audio', audioUi: ${audioUiArg}, theme: ${themeSnippet} })`
           : format === 'rewarded'
@@ -543,7 +562,7 @@ export function buildPrompt(name, args = {}) {
         ? '\n6. **Render the companion banner.** Audio carries a required companion banner; `audio_started`/`audio_completed` are analytics-only.'
         : '';
 
-    const text = `You are integrating **naija-ads-web-sdk v0.5** (${format} format, ${framework}) into an existing app.
+    const text = `You are integrating **naija-ads-web-sdk v0.6** (${format} format, ${framework}) into an existing app.
 Follow these steps in order and do not skip the invariants:
 
 **Non-negotiable invariants:**

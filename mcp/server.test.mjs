@@ -137,6 +137,43 @@ test('generate_sdk_integration produces valid v0.4 mount, <naija-ad>, and reward
   });
   assert.ok(dockedAudio.result.content[0].text.includes("layout: 'pill'"));
   assert.ok(dockedAudio.result.content[0].text.includes("position: 'bottom-right'"));
+
+  // Verify v0.6 sticky website bottom-anchor banner & YouTube video preset
+  const stickyBanner = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 55,
+    method: 'tools/call',
+    params: {
+      name: 'generate_sdk_integration',
+      arguments: {
+        framework: 'html',
+        format: 'banner',
+        app_id: 'app_demo',
+        placement_id: 'plc_sticky',
+        banner_position: 'bottom-anchor',
+      },
+    },
+  });
+  assert.ok(stickyBanner.result.content[0].text.includes('naija-ads-web-sdk@0.6/dist/element.js'));
+  assert.ok(stickyBanner.result.content[0].text.includes('position="bottom-anchor"'));
+  assert.ok(stickyBanner.result.content[0].text.includes('naija-ads-app-id'));
+
+  const ytVid = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 56,
+    method: 'tools/call',
+    params: {
+      name: 'generate_sdk_integration',
+      arguments: {
+        framework: 'react',
+        format: 'rewarded',
+        app_id: 'app_demo',
+        placement_id: 'plc_yt',
+        video_preset: 'youtube',
+      },
+    },
+  });
+  assert.ok(ytVid.result.content[0].text.includes("preset: 'youtube'"));
 });
 
 test('lint_sdk_integration flags missing destroy, fast refresh, unverified rewards, and deprecated outcome.rewarded', async () => {

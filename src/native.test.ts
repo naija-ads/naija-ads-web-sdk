@@ -86,4 +86,34 @@ describe('NativeAd (ADR 0027)', () => {
     expect(ad.assets.iconUrl).toBe('https://cdn.example/icon.png');
     ad.destroy();
   });
+
+  it('v0.6 renders feed and banner layouts with automatic monogram fallback when iconUrl is omitted', async () => {
+    const client = mockClient();
+    const response: AdResponse = {
+      fill: true,
+      test: true,
+      impressionId: 'imp_native_feed',
+      adType: 'native',
+      expiresIn: 600,
+    };
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+
+    const feedAd = new NativeAd({ client, sessionId: 'ses_3', response }, 'plc_feed', { layout: 'feed' });
+    await feedAd.show(slot);
+    const feedRoot = getRenderRootForTests(slot.firstElementChild as HTMLElement)!;
+    expect(feedRoot.querySelector('.naija-native-feed')).toBeTruthy();
+    expect(feedRoot.querySelector('.naija-monogram')).toBeTruthy();
+    feedAd.destroy();
+
+    const bannerNative = new NativeAd(
+      { client, sessionId: 'ses_3', response: { ...response, impressionId: 'imp_native_ban' } },
+      'plc_ban',
+      { layout: 'banner' },
+    );
+    await bannerNative.show(slot);
+    const banRoot = getRenderRootForTests(slot.firstElementChild as HTMLElement)!;
+    expect(banRoot.querySelector('.naija-native-banner')).toBeTruthy();
+    bannerNative.destroy();
+  });
 });

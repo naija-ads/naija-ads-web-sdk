@@ -110,11 +110,11 @@ SDKs MUST map `fill: false` to `NaijaAdsError('no_fill', ..., { reason })`.
 
 | Format | Method | Rendering Model | Allowed Media Events | Viewability Threshold (server-evaluated) |
 | --- | --- | --- | --- | --- |
-| `banner` | `loadBanner(plc, opts)` | Inline Shadow DOM (`anchored` strips or `inline` rects) or custom canvas (`showCustom`); Google-style visible-only auto-refresh enabled by default (60s; min 30s; `0` disables) | None | ≥5000 bps for ≥1000 ms |
-| `interstitial` | `loadInterstitial(plc, opts)` | Fullscreen modal Shadow DOM (`100dvh`, safe-area, focus trap, scroll lock; images close immediately, videos after a 5s skip countdown) | `video_started`, `video_completed` (video only) | ≥5000 bps for ≥1000 ms (image) / ≥2000 ms (video) |
-| `rewarded` | `loadRewarded(plc, opts)` | Fullscreen modal Shadow DOM; closing early resolves with `status: "dismissed"` and no reward; completion awaits server `reward` confirmation | `video_started`, `video_completed` | ≥5000 bps for ≥2000 ms |
-| `audio` | `loadAudio(plc, opts)` | `card` (companion + player) OR `ambient` (compact now-playing pill + volume/ducking API for games/music apps) | `audio_started`, `audio_q1`, `audio_q2`, `audio_q3`, `audio_completed` | Companion ≥5000 bps for ≥1000 ms + `audible` flag |
-| `native` | `loadNative(plc, opts)` | Themeable structured layout preset (`card` \| `compact` \| `tile`) inside closed Shadow DOM | None | ≥5000 bps for ≥1000 ms |
+| `banner` | `loadBanner(plc, opts)` | Inline Shadow DOM (`anchored` strips or `inline` rects), out-of-page sticky website `top-anchor` / `bottom-anchor` (with `document.body` padding reservation & collapse tab), desktop `left-rail` / `right-rail`, 6-point HUD corners, or custom canvas (`showCustom`); 60s visible-only auto-refresh | None | ≥5000 bps for ≥1000 ms |
+| `interstitial` | `loadInterstitial(plc, opts)` | Edge-to-edge `100vw × 100dvh` fullscreen modal Shadow DOM with `preset: 'auto' \| 'youtube' \| 'admob' \| 'minimal'`, SVG radial countdown ring, playback-time 5s skip timer, tab-visibility auto-pause, and post-video End Card | `video_started`, `video_completed` (video only) | ≥5000 bps for ≥1000 ms (image) / ≥2000 ms (video) |
+| `rewarded` | `loadRewarded(plc, opts)` | Edge-to-edge `100vw × 100dvh` fullscreen modal Shadow DOM with YouTube/AdMob presets, SVG radial countdown ring for first 50% of playback, server-verified `rewardToken` unlock halfway, and post-video End Card | `video_started`, `video_completed` | ≥5000 bps for ≥2000 ms |
+| `audio` | `loadAudio(plc, opts)` | Vector-icon player (`card`, `ambient`, `pill`, `strip`, `split`) inline or viewport-docked with minimize-to-disc toggle and volume/ducking API | `audio_started`, `audio_q1`, `audio_q2`, `audio_q3`, `audio_completed` | Companion ≥5000 bps for ≥1000 ms + `audible` flag |
+| `native` | `loadNative(plc, opts)` | Container-query responsive structured preset (`card` \| `compact` \| `tile` \| `feed` \| `banner`) inside closed Shadow DOM | None | ≥5000 bps for ≥1000 ms |
 
 ---
 

@@ -284,4 +284,54 @@ describe('RewardedAd', () => {
     video.dispatchEvent(new Event('error'));
     expect(await pending).toMatchObject({ status: 'confirmed', rewardToken: 'reward_tok' });
   });
+
+  it('v0.6 admob preset: renders radial countdown ring, halfway progress marker, domain fallback without generic filler, and emits overlay hooks', async () => {
+    stubFetch(
+      {
+        fill: true,
+        test: false,
+        impression_id: 'imp_admob_1',
+        ad_type: 'rewarded',
+        expires_in: 600,
+        creative: {
+          kind: 'video',
+          mime_type: 'video/mp4',
+          url: 'http://cdn/seeker.mp4',
+          duration_ms: 20_000,
+          reward_after_ms: 10_000,
+        },
+        click_url: 'https://seekerexchange.com',
+        render_token: 'rtok_admob',
+      },
+      {
+        accepted: true,
+        duplicate: false,
+        reward: { status: 'confirmed', reward_token: 'tok_admob_ok', impression_id: 'imp_admob_1' },
+      },
+    );
+    const ads = initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+    const events: string[] = [];
+    ads.on('overlay:open', (ev) => events.push(`open:${ev.adType}`));
+    ads.on('overlay:close', (ev) => events.push(`close:${ev.adType}`));
+
+    const ad = await ads.loadRewarded('pl_rew', { ui: { preset: 'admob' } });
+    const pending = ad.show();
+    await flush();
+
+    const root = rewardedRoot();
+    expect(root.querySelector('.naija-radial')).toBeTruthy();
+    expect(root.querySelector('.naija-progress-marker')).toBeTruthy();
+    expect(root.querySelector('.naija-monogram')?.textContent).toBe('S');
+    expect(root.textContent).toContain('seekerexchange.com');
+    expect(root.textContent).not.toContain('Visit advertiser');
+
+    const video = root.querySelector('video')!;
+    video.dispatchEvent(new Event('loadeddata'));
+    video.dispatchEvent(new Event('ended'));
+    await until(() => Boolean(root.querySelector('.naija-endcard')));
+    root.querySelector<HTMLButtonElement>('.naija-endcard-done')!.click();
+    const outcome = await pending;
+    expect(outcome.status).toBe('confirmed');
+    expect(events).toEqual(['open:rewarded', 'close:rewarded']);
+  });
 });

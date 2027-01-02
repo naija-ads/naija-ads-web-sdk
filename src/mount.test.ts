@@ -149,4 +149,55 @@ describe('mount(), preload helpers, and <naija-ad>', () => {
     expect(css).toContain('color-scheme:dark');
     handle.destroy();
   });
+
+  it('v0.6 <naija-ad> inherits <meta name="naija-ads-app-id">, mounts sticky bottom-anchor banners, and remounts reactively on attribute change', async () => {
+    let n = 0;
+    const requestedPlacements: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/ads/request')) {
+        n += 1;
+        const body = JSON.parse(String(init?.body)) as { placement_id: string };
+        requestedPlacements.push(body.placement_id);
+        return jsonResponse(200, {
+          fill: true,
+          test: true,
+          impression_id: `imp_meta_${n}`,
+          ad_type: 'banner',
+          banner_size: '320x50',
+          expires_in: 600,
+        });
+      }
+      return jsonResponse(202, { accepted: true, duplicate: false });
+    }));
+    defineNaijaAdElement();
+
+    const meta = document.createElement('meta');
+    meta.name = 'naija-ads-app-id';
+    meta.content = 'app_from_meta';
+    document.head.appendChild(meta);
+
+    const el = document.createElement('naija-ad');
+    el.setAttribute('placement-id', 'pl_sticky_1');
+    el.setAttribute('format', 'banner');
+    el.setAttribute('position', 'bottom-anchor');
+    el.setAttribute('base-url', 'http://api.test');
+
+    const firstFill = new Promise<string>((resolve) => {
+      el.addEventListener('naija:fill', (e) => resolve((e as CustomEvent).detail.impressionId), { once: true });
+    });
+    document.body.appendChild(el);
+    expect(await firstFill).toBe('imp_meta_1');
+    expect(document.body.querySelector('[data-banner-position="bottom-anchor"]')).toBeTruthy();
+
+    // Reactive attribute update remounts cleanly
+    const secondFill = new Promise<string>((resolve) => {
+      el.addEventListener('naija:fill', (e) => resolve((e as CustomEvent).detail.impressionId), { once: true });
+    });
+    el.setAttribute('placement-id', 'pl_sticky_2');
+    expect(await secondFill).toBe('imp_meta_2');
+    expect(requestedPlacements).toEqual(['pl_sticky_1', 'pl_sticky_2']);
+
+    el.remove();
+    meta.remove();
+  });
 });

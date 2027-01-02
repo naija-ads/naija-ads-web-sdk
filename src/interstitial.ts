@@ -1,18 +1,29 @@
 /**
- * Interstitial ads (ADR 0014, ADR 0022, ADR 0028):
- *  - Always full-screen overlay for maximum video & display impact.
- *  - Native UI & positioning control over HUD, sponsor overlay (bar/card/pill + position),
- *    End Card placement, and AdTheme tokens via `ui?: VideoUILayout` + `theme?: AdTheme`.
- *  - Sound plays automatically ON (no mute toggle); video interstitials enforce a
- *    5-second skip countdown and transition to a post-video End Card with Visit CTA.
+ * Interstitial ads (ADR 0014, ADR 0022, ADR 0028, v0.6):
+ *  - True 100vw × 100dvh edge-to-edge full-screen video & display stage.
+ *  - YouTube In-Stream (landscape/desktop) & Google AdMob (portrait) presets
+ *    via `ui.preset?: 'auto' | 'youtube' | 'admob' | 'minimal'`, plus full
+ *    backwards-compatible HUD / companion / End Card overrides.
+ *  - Sound plays automatically ON (no mute toggle); 5-second skip countdown
+ *    is driven by actual unpaused playback time, auto-pauses when the browser
+ *    tab is hidden, shows an SVG radial countdown ring instead of a dead `×`
+ *    button while locked, and transitions smoothly to the post-video End Card.
  */
 import type { AdDeps } from './base';
 import { BaseAd } from './base';
 import { NaijaAdsError } from './errors';
+import { createRadialCountdown, formatClock, svgIcon } from './icons';
+import type { RadialRingHandle } from './icons';
 import { activateModal, createSurface, el, waitForPaint } from './render';
 import type { AdTheme } from './theme';
 import type { VideoUILayout } from './types';
-import { appendAmbientBackdrop, buildCompanionBar, buildEndCard, resolveVideoCardCopy } from './videoCard';
+import {
+  appendAmbientBackdrop,
+  buildCompanionBar,
+  buildEndCard,
+  resolveVideoCardCopy,
+  resolveVideoChrome,
+} from './videoCard';
 
 export interface InterstitialOutcome {
   status: 'dismissed' | 'failed';
@@ -26,6 +37,7 @@ export interface VideoAssetSnapshot {
   headline: string;
   about: string;
   ctaLabel: string;
+  domain?: string;
   mediaUrl?: string;
   posterUrl?: string;
   iconUrl?: string;
@@ -41,8 +53,17 @@ export interface InterstitialOptions {
   showEndCard?: boolean;
   /** Design-token theme applied to full-screen native sponsor overlay, End Card, and CTA accent. */
   theme?: AdTheme;
-  /** Full-screen native UI & element positioning (HUD, sponsor overlay layout/position, End Card). */
+  /** Full-screen native UI preset ('auto' | 'youtube' | 'admob' | 'minimal') & element positioning. */
   ui?: VideoUILayout;
+  /** Fired right when the full-screen modal opens (pause game loop / mute background audio). */
+  onShow?: () => void;
+  /** Fired right when the full-screen modal closes (resume game loop / background audio). */
+  onDismiss?: () => void;
+}
+
+export interface InterstitialInternalHooks {
+  onOverlayOpen?: () => void;
+  onOverlayClose?: () => void;
 }
 
 const DEFAULT_VIDEO_SKIP_MS = 5_000;
@@ -51,28 +72,39 @@ export class InterstitialAd extends BaseAd {
   private host: HTMLElement | null = null;
   private video: HTMLVideoElement | null = null;
   private skipTimer: ReturnType<typeof setInterval> | null = null;
+  private visibilityHandler: (() => void) | null = null;
   private restoreModal: (() => void) | null = null;
   private pending: Promise<InterstitialOutcome> | null = null;
   private resolveShow: ((outcome: InterstitialOutcome) => void) | null = null;
   private readonly options: InterstitialOptions;
+  private readonly hooks: InterstitialInternalHooks;
   private startedSent = false;
   private completedSent = false;
   private canDismiss = true;
   private endCardVisible = false;
+  private overlayOpened = false;
+  private autoPausedByVisibility = false;
 
-  constructor(deps: AdDeps, placementId: string, options: InterstitialOptions = {}) {
+  constructor(
+    deps: AdDeps,
+    placementId: string,
+    options: InterstitialOptions = {},
+    hooks: InterstitialInternalHooks = {},
+  ) {
     super(deps, placementId);
     this.options = options;
+    this.hooks = hooks;
   }
 
   /** Read-only snapshot of the served video/interstitial creative & companion metadata. */
   get assets(): VideoAssetSnapshot {
-    const copy = resolveVideoCardCopy(this.creative, this.test, 'interstitial');
+    const copy = resolveVideoCardCopy(this.creative, this.test, 'interstitial', this.clickUrl);
     return {
-      brandName: copy?.brandName ?? 'Sponsored',
+      brandName: copy?.brandName ?? 'Advertiser',
       headline: copy?.headline ?? 'Sponsored',
       about: copy?.about ?? '',
       ctaLabel: copy?.ctaLabel ?? 'Visit',
+      domain: copy?.domain,
       mediaUrl: this.creative?.url,
       posterUrl: this.creative?.posterUrl,
       iconUrl: this.creative?.iconUrl,
@@ -125,13 +157,14 @@ export class InterstitialAd extends BaseAd {
   }
 
   private async doShow(): Promise<void> {
-    const ui = this.options.ui ?? {};
+    const chrome = resolveVideoChrome(this.options.ui);
     const isVideo = !this.test && this.creative?.kind === 'video';
     const skipMs = this.resolvedSkipMs(isVideo);
     this.canDismiss = skipMs === 0;
 
     const surface = createSurface('overlay', 'interstitial', this.options.theme);
     const overlay = el('div', 'naija-overlay');
+    overlay.dataset.preset = chrome.preset;
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', this.test ? 'Test interstitial advertisement' : 'Sponsored interstitial advertisement');
@@ -140,21 +173,33 @@ export class InterstitialAd extends BaseAd {
 
     const hudCls = [
       'naija-hud-top',
-      ui.hudPosition === 'bottom' ? 'naija-hud-bottom' : '',
-      ui.hudAlign === 'left' ? 'naija-hud-left' : ui.hudAlign === 'right' ? 'naija-hud-right' : '',
+      chrome.hudPosition === 'bottom' ? 'naija-hud-bottom' : '',
+      chrome.hudAlign === 'left' ? 'naija-hud-left' : chrome.hudAlign === 'right' ? 'naija-hud-right' : '',
     ].filter(Boolean).join(' ');
     const hud = el('div', hudCls);
     const leftGroup = el('div', 'naija-hud-group');
     const rightGroup = el('div', 'naija-hud-group');
 
     const badge = el('span', 'naija-pill');
-    badge.textContent = this.test ? 'Test ad' : 'Sponsored';
+    const badgeDot = el('span', 'naija-pill-dot');
+    const badgeLabel = document.createElement('span');
+    const baseBadgeText = this.test ? 'Test ad' : 'Sponsored';
+    badgeLabel.textContent = isVideo && this.creative?.durationMs
+      ? `${baseBadgeText} · ${formatClock(this.creative.durationMs / 1000)}`
+      : baseBadgeText;
+    badge.append(badgeDot, badgeLabel);
     leftGroup.appendChild(badge);
+
+    let radial: RadialRingHandle | null = null;
+    if (isVideo && skipMs > 0) {
+      radial = createRadialCountdown(Math.ceil(skipMs / 1000));
+      rightGroup.appendChild(radial.root);
+    }
 
     const close = el('button', 'naija-close');
     close.type = 'button';
     close.setAttribute('aria-label', 'Close ad');
-    close.textContent = '×';
+    close.appendChild(svgIcon('close', 18));
     close.disabled = !this.canDismiss;
     if (!this.canDismiss) close.setAttribute('aria-disabled', 'true');
     close.addEventListener('click', () => {
@@ -163,6 +208,7 @@ export class InterstitialAd extends BaseAd {
     });
 
     let skipBtn: HTMLButtonElement | null = null;
+    let skipDock: HTMLElement | null = null;
     if (isVideo && skipMs > 0) {
       skipBtn = el('button', 'naija-skip-btn');
       skipBtn.type = 'button';
@@ -172,34 +218,57 @@ export class InterstitialAd extends BaseAd {
         if (!this.canDismiss) return;
         this.finish({ status: 'dismissed', impressionId: this.impressionId, test: this.test });
       });
-      leftGroup.appendChild(skipBtn);
+      if (chrome.bottomRightSkipDock) {
+        skipDock = el('div', 'naija-skip-dock');
+        skipDock.appendChild(skipBtn);
+      } else {
+        rightGroup.appendChild(skipBtn);
+      }
     }
 
     const unlockSkip = (): void => {
       this.canDismiss = true;
       close.disabled = false;
       close.removeAttribute('aria-disabled');
+      radial?.root.remove();
+      radial = null;
       if (this.skipTimer !== null) {
         clearInterval(this.skipTimer);
         this.skipTimer = null;
       }
       if (skipBtn) {
         skipBtn.disabled = false;
-        skipBtn.textContent = 'Skip Ad ▸';
+        skipBtn.textContent = '';
+        const text = document.createElement('span');
+        text.textContent = 'Skip Ad';
+        skipBtn.append(text, svgIcon('skip', 15));
       }
     };
 
-    const companionPos = ui.companionPosition ?? 'bottom';
-    const companionLayout = ui.companionLayout ?? 'bar';
-    const cardCopy = resolveVideoCardCopy(this.creative, this.test, 'interstitial');
+    const updateCountdownUi = (playedMs: number, totalMs: number): void => {
+      const remTotalSec = Math.max(0, (totalMs - playedMs) / 1000);
+      badgeLabel.textContent = `${baseBadgeText} · ${formatClock(remTotalSec)}`;
+      if (!this.canDismiss && skipMs > 0) {
+        const remaining = Math.max(0, skipMs - playedMs);
+        if (remaining <= 0) {
+          unlockSkip();
+        } else {
+          const secsLeft = Math.ceil(remaining / 1000);
+          radial?.update(playedMs / skipMs, secsLeft);
+          if (skipBtn) skipBtn.textContent = `Skip in ${secsLeft}s`;
+        }
+      }
+    };
+
+    const cardCopy = resolveVideoCardCopy(this.creative, this.test, 'interstitial', this.clickUrl);
     const companionBar =
-      companionPos !== 'hidden' && cardCopy && (isVideo || this.creative?.videoCard)
+      chrome.companionPosition !== 'hidden' && cardCopy && (isVideo || this.creative?.videoCard)
         ? buildCompanionBar(
             cardCopy,
             Boolean(this.test || this.clickUrl),
             () => this.handleClick(),
-            companionPos,
-            companionLayout,
+            chrome.companionPosition,
+            chrome.companionLayout,
             Boolean(this.options.theme),
           )
         : null;
@@ -208,10 +277,11 @@ export class InterstitialAd extends BaseAd {
     const progressFill = isVideo ? el('div', 'naija-progress-thin-fill') : null;
     if (progressThin && progressFill) progressThin.appendChild(progressFill);
 
-    const shell = el('div', companionBar && companionPos === 'bottom' ? 'naija-media-shell naija-media-shell-has-bar' : 'naija-media-shell');
+    const shell = el('div', 'naija-media-shell');
 
     const openEndCard = (): void => {
       unlockSkip();
+      badgeLabel.textContent = baseBadgeText;
       if (this.destroyed || this.endCardVisible) return;
       if (this.options.showEndCard === false || !cardCopy) return;
       this.endCardVisible = true;
@@ -219,14 +289,15 @@ export class InterstitialAd extends BaseAd {
       shell.remove();
       companionBar?.remove();
       progressThin?.remove();
+      skipDock?.remove();
       skipBtn?.remove();
 
       const endCard = buildEndCard({
         copy: cardCopy,
-        badgeText: this.test ? 'Test ad' : 'Sponsored',
+        badgeText: baseBadgeText,
         doneLabel: 'Continue',
         canClick: Boolean(this.test || this.clickUrl),
-        position: ui.endCardPosition ?? 'center',
+        position: chrome.endCardPosition,
         onCtaClick: () => this.handleClick(),
         onDone: () => this.finish({ status: 'dismissed', impressionId: this.impressionId, test: this.test }),
       });
@@ -234,34 +305,65 @@ export class InterstitialAd extends BaseAd {
       endCard.querySelector<HTMLButtonElement>('.naija-endcard-done')?.focus();
     };
 
-    const { content, paintTarget, creativeKind } = this.buildContent(progressFill, openEndCard);
+    const { content, paintTarget, creativeKind } = this.buildContent(
+      progressFill,
+      updateCountdownUi,
+      openEndCard,
+    );
     rightGroup.appendChild(close);
     hud.append(leftGroup, rightGroup);
     shell.appendChild(content);
-    overlay.appendChild(hud);
-    if (companionBar && companionPos === 'top') overlay.appendChild(companionBar);
     overlay.appendChild(shell);
-    if (companionBar && companionPos !== 'top') overlay.appendChild(companionBar);
+    overlay.appendChild(hud);
+    if (companionBar) overlay.appendChild(companionBar);
+    if (skipDock) overlay.appendChild(skipDock);
     if (progressThin) overlay.appendChild(progressThin);
 
     surface.root.appendChild(overlay);
     document.body.appendChild(surface.host);
     this.host = surface.host;
+    this.notifyOverlayOpened();
+
     this.restoreModal = activateModal(surface, this.canDismiss ? close : overlay, () => {
       if (!this.canDismiss) return;
       this.finish({ status: 'dismissed', impressionId: this.impressionId, test: this.test });
     });
 
+    // Playback-driven fallback ticker: advances ONLY when the tab is visible and video is actively playing.
     if (isVideo && skipMs > 0) {
-      const startedAt = Date.now();
+      let playedFallbackMs = 0;
       this.skipTimer = setInterval(() => {
-        const remaining = Math.max(0, skipMs - (Date.now() - startedAt));
-        if (remaining <= 0) {
-          unlockSkip();
-        } else if (skipBtn) {
-          skipBtn.textContent = `Skip in ${Math.ceil(remaining / 1000)}s`;
+        if (typeof document !== 'undefined' && (document.visibilityState === 'hidden' || document.hidden)) return;
+        const v = this.video;
+        if (!v) return;
+        const durMs = Number.isFinite(v.duration) && v.duration > 0
+          ? v.duration * 1000
+          : (this.creative?.durationMs ?? 15_000);
+        if (v.currentTime > 0) {
+          updateCountdownUi(v.currentTime * 1000, durMs);
+        } else if (!v.paused && !v.ended && this.startedSent) {
+          playedFallbackMs += 200;
+          updateCountdownUi(playedFallbackMs, durMs);
         }
       }, 200);
+    }
+
+    // Auto-pause video when user switches tabs (AdMob / IMA standard).
+    if (this.video && typeof document !== 'undefined') {
+      const v = this.video;
+      this.visibilityHandler = () => {
+        if (this.destroyed || this.endCardVisible) return;
+        if (document.visibilityState === 'hidden' || document.hidden) {
+          if (!v.paused && !v.ended) {
+            this.autoPausedByVisibility = true;
+            v.pause();
+          }
+        } else if (this.autoPausedByVisibility) {
+          this.autoPausedByVisibility = false;
+          void v.play().catch(() => {});
+        }
+      };
+      document.addEventListener('visibilitychange', this.visibilityHandler);
     }
 
     if (this.video) this.tryPlay(overlay, this.video, unlockSkip);
@@ -283,6 +385,21 @@ export class InterstitialAd extends BaseAd {
     }
   }
 
+  private notifyOverlayOpened(): void {
+    if (this.overlayOpened) return;
+    this.overlayOpened = true;
+    try { this.options.onShow?.(); } catch {}
+    try { this.hooks.onOverlayOpen?.(); } catch {}
+    this.emit('opened', { impressionId: this.impressionId, format: 'interstitial' });
+  }
+
+  private notifyOverlayClosed(): void {
+    if (!this.overlayOpened) return;
+    this.overlayOpened = false;
+    try { this.options.onDismiss?.(); } catch {}
+    try { this.hooks.onOverlayClose?.(); } catch {}
+  }
+
   private finish(outcome: InterstitialOutcome): void {
     const resolve = this.resolveShow;
     if (!resolve) return;
@@ -300,17 +417,23 @@ export class InterstitialAd extends BaseAd {
     this.destroyed = true;
     if (this.skipTimer !== null) clearInterval(this.skipTimer);
     this.skipTimer = null;
+    if (this.visibilityHandler && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this.visibilityHandler);
+    }
+    this.visibilityHandler = null;
     this.video?.pause();
     this.video = null;
     this.restoreModal?.();
     this.restoreModal = null;
     this.host?.remove();
     this.host = null;
+    this.notifyOverlayClosed();
     this.onDestroy?.();
   }
 
   private buildContent(
     progressFill: HTMLElement | null,
+    onProgress: (playedMs: number, totalMs: number) => void,
     onEndCard: () => void,
   ): { content: HTMLElement; paintTarget: HTMLElement; creativeKind: string } {
     if (this.test) {
@@ -327,7 +450,7 @@ export class InterstitialAd extends BaseAd {
     }
     if (!this.creative) throw new NaijaAdsError('unknown_error', 'Live fill did not include a creative.');
     if (this.creative.kind === 'video') {
-      const video = this.buildVideo(progressFill, onEndCard);
+      const video = this.buildVideo(progressFill, onProgress, onEndCard);
       return { content: video, paintTarget: video, creativeKind: 'video' };
     }
     if (this.creative.kind !== 'image') {
@@ -350,6 +473,7 @@ export class InterstitialAd extends BaseAd {
 
   private buildVideo(
     progressFill: HTMLElement | null,
+    onProgress: (playedMs: number, totalMs: number) => void,
     onEndCard: () => void,
   ): HTMLVideoElement {
     const video = document.createElement('video');
@@ -366,9 +490,12 @@ export class InterstitialAd extends BaseAd {
 
     const totalMs = this.creative?.durationMs ?? 15_000;
     video.addEventListener('timeupdate', () => {
-      if (!progressFill) return;
       const durMs = Number.isFinite(video.duration) && video.duration > 0 ? video.duration * 1000 : totalMs;
-      progressFill.style.width = `${Math.min(100, ((video.currentTime * 1000) / Math.max(1, durMs)) * 100)}%`;
+      const curMs = Math.max(0, video.currentTime * 1000);
+      if (progressFill) {
+        progressFill.style.width = `${Math.min(100, (curMs / Math.max(1, durMs)) * 100)}%`;
+      }
+      onProgress(curMs, durMs);
     });
 
     video.addEventListener('playing', () => {
@@ -418,7 +545,9 @@ export class InterstitialAd extends BaseAd {
     if (!this.resolveShow || hostEl.querySelector('.naija-play')) return;
     const play = el('button', 'naija-play');
     play.type = 'button';
-    play.textContent = 'Play ad';
+    const label = document.createElement('span');
+    label.textContent = 'Play ad';
+    play.append(svgIcon('play', 16), label);
     play.addEventListener('click', () => {
       video.muted = false;
       video.volume = 1;

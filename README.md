@@ -12,18 +12,18 @@ Build rules: [`AGENTS.md`](./AGENTS.md) · Decisions: [`docs/adr/`](./docs/adr/)
 
 ## Release status
 
-Version **0.5.1** is prepared for the npm/CDN release and backend OpenAPI **0.5.0**. The registry package is not live until the release owner runs the reviewed publish workflow. Publication uses npm trusted publishing from the protected `npm` environment; no long-lived npm token is stored in this repository. For a pilot build today:
+Version **0.6.0** is prepared for the npm/CDN release and backend OpenAPI **0.5.0**. The registry package is not live until the release owner runs the reviewed publish workflow. Publication uses npm trusted publishing from the protected `npm` environment; no long-lived npm token is stored in this repository. For a pilot build today:
 
 ```bash
 npm ci
 npm pack
-# install the generated naija-ads-web-sdk-0.5.1.tgz in the publisher app
+# install the generated naija-ads-web-sdk-0.6.0.tgz in the publisher app
 ```
 
 After publication:
 
 ```bash
-npm install naija-ads-web-sdk@^0.5.1
+npm install naija-ads-web-sdk@^0.6.0
 ```
 
 ## Quickstart
@@ -76,14 +76,49 @@ The server chooses the widest allowed logical size that fits current slot width/
 
 The groups never mix: a 300×250 rectangle cannot unexpectedly replace a footer strip. If no size fits, loading rejects with `code: "no_fill"` and `reason: "no_size_fits"`.
 
-### Interstitial
+#### Website sticky anchors, desktop side rails & CLS placeholders (v0.6)
 
 ```ts
-const interstitial = await ads.loadInterstitial('PLACEMENT_ID');
-const result = await interstitial.show(); // resolves on dismiss/failure
+// Google GPT/AdSense-style sticky bottom website anchor (auto-reserves body padding + collapse tab)
+const sticky = ads.mount(null, {
+  placementId: 'PLACEMENT_ID',
+  format: 'banner',
+  bannerPosition: 'bottom-anchor', // or 'top-anchor' | 'left-rail' | 'right-rail' | 6-point HUD corners
+});
+
+// Inline website slot with pre-paint CLS skeleton guard
+const inline = ads.mount('#article-ad', {
+  placementId: 'PLACEMENT_ID',
+  format: 'banner',
+  bannerLayout: 'inline',
+  placeholder: 'skeleton',
+  bannerFrameStyle: 'labeled',
+});
 ```
 
-Load before a natural break, then show between screens/levels. Media is contained (never cropped), the page behind is inert and scroll-locked, focus stays in the modal, and close remains reachable inside device safe areas.
+Or declaratively with zero boilerplate via `<meta name="naija-ads-app-id">`:
+
+```html
+<script type="module" src="https://cdn.jsdelivr.net/npm/naija-ads-web-sdk@0.6/dist/element.js"></script>
+<meta name="naija-ads-app-id" content="YOUR_APP_ID" />
+
+<naija-ad placement-id="PLACEMENT_ID" format="banner" position="bottom-anchor"></naija-ad>
+<naija-ad placement-id="FEED_ID" format="native" layout="feed" placeholder="skeleton"></naija-ad>
+```
+
+### Interstitial & Rewarded Video Presets (v0.6)
+
+```ts
+ads.on('overlay:open', () => game.pause());
+ads.on('overlay:close', () => game.resume());
+
+const interstitial = await ads.preloadInterstitial('PLACEMENT_ID', {
+  ui: { preset: 'auto' }, // 'youtube' on landscape/desktop, 'admob' on portrait mobile, or 'minimal'
+});
+if (interstitial) await interstitial.show();
+```
+
+Full-screen video ads render on a true `100vw × 100dvh` edge-to-edge stage with SVG radial countdown rings (no dead cancel button while locked), unpaused playback-time countdowns, tab-visibility auto-pause, and smart advertiser domain/monogram badges.
 
 ### Rewarded
 
@@ -133,7 +168,8 @@ npm pack --dry-run
 
 | SDK | Backend | Notes |
 | --- | --- | --- |
-| 0.5.x / current (`main`) | OpenAPI 0.5.x / ADRs 0022–0028 | full-screen video UI positioning, End Cards, docked audio, `ads.mount()`, `<naija-ad>` |
+| 0.6.x / current (`main`) | OpenAPI 0.5.x / ADRs 0022–0028 | YouTube In-Stream & AdMob full-bleed video presets, radial countdown ring, GPT sticky anchor/rail banners, CLS placeholders, `@container` native `feed`/`banner` presets, reactive `<naija-ad>` + `<meta>` config, `overlay:open`/`overlay:close` |
+| 0.5.x | OpenAPI 0.5.x / ADRs 0022–0028 | full-screen video UI positioning, End Cards, docked audio, `ads.mount()`, `<naija-ad>` |
 | 0.4.x | OpenAPI 0.5.x / ADRs 0022–0027 | 5 formats (incl. native & 60s song ads), `250x250`/`300x300` squares, `AdTheme`, headless `/core`, 60s default refresh + `showCustom()`, MCP DX server with prompts |
 | 0.3.x | OpenAPI 0.5.x / ADR 0022 | canonical four-format renderer, layout-safe sizing, high-DPI, viewability |
 | 0.2.x | pre-ADR-0022 | superseded pilot; do not deploy alongside the retired backend SDK |

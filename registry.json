@@ -16,7 +16,7 @@
       "language": "TypeScript / JavaScript",
       "registry": "npm",
       "package": "naija-ads-web-sdk",
-      "cdn": "https://cdn.jsdelivr.net/npm/naija-ads-web-sdk@0.5/dist/element.js",
+      "cdn": "https://cdn.jsdelivr.net/npm/naija-ads-web-sdk@0.6/dist/element.js",
       "repository": "https://github.com/naija-ads/naija-ads-web-sdk",
       "docs": "https://9jaads.com/docs/web-sdk",
       "maintainer": "9ja Ads",
