@@ -358,4 +358,51 @@ describe('BannerAd', () => {
       vi.useRealTimers();
     }
   });
+
+  async function liveBannerWithPendingRefresh() {
+    let n = 0;
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      if (!String(input).endsWith('/v1/ads/request')) return jsonResponse(202, { accepted: true, duplicate: false });
+      n += 1;
+      return jsonResponse(200, {
+        fill: true, test: false, impression_id: `imp_${n}`, banner_size: '320x50', expires_in: 600, render_token: `tok_${n}`,
+        creative: { kind: 'image', mime_type: 'image/png', url: `http://cdn/${n}.png` }, click_url: `http://adv${n}.example/`,
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+    const pending = getInitialized().loadBanner('pl_banner', { container });
+    await flush();
+    bannerRoot(container).querySelector('img')!.dispatchEvent(new Event('load'));
+    const ad = await pending;
+    const refresh = ad.refresh();
+    refresh.catch(() => {});
+    await flush();
+    expect(container.children).toHaveLength(2);
+    return { ad, refresh, fetchMock };
+  }
+
+  it('a failed refresh keeps the old banner with its own click URL and impression', async () => {
+    const { ad, refresh, fetchMock } = await liveBannerWithPendingRefresh();
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    bannerRoot(container).querySelector('img')!.dispatchEvent(new Event('error'));
+    await expect(refresh).rejects.toMatchObject({ code: 'creative_failed' });
+
+    expect(container.children).toHaveLength(1);
+    const root = bannerRoot(container);
+    expect(root.querySelector('img')!.getAttribute('src')).toBe('http://cdn/1.png');
+    root.querySelector<HTMLButtonElement>('.naija-click')!.click();
+    await flush();
+    expect(open.mock.calls[0][0]).toBe('http://adv1.example/');
+    expect(eventBodies(fetchMock as never).find((b) => b.event_type === 'click')).toMatchObject({ impression_id: 'imp_1', render_token: 'tok_1' });
+    ad.destroy();
+  });
+
+  it('destroy during a refresh removes both banners', async () => {
+    const { ad, refresh } = await liveBannerWithPendingRefresh();
+    ad.destroy();
+    expect(container.children).toHaveLength(0);
+    await refresh.catch(() => {});
+    expect(container.children).toHaveLength(0);
+  });
 });

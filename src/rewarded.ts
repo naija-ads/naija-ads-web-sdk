@@ -46,6 +46,7 @@ export class RewardedAd extends BaseAd {
   private host: HTMLElement | null = null;
   private restoreModal: (() => void) | null = null;
   private video: HTMLVideoElement | null = null;
+  private playButton: HTMLButtonElement | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private readonly testVideoDurationMs: number;
   private readonly showEndCard: boolean;
@@ -249,7 +250,7 @@ export class RewardedAd extends BaseAd {
 
     const { content, paintTarget } = this.test
       ? this.buildTestPlayer(rewardPill, progressFill, onHalfwayUnlocked, openEndCard)
-      : this.buildVideo(rewardPill, progressFill, close, onHalfwayUnlocked, openEndCard);
+      : this.buildVideo(overlay, rewardPill, progressFill, close, onHalfwayUnlocked, openEndCard);
 
     rightGroup.appendChild(close);
     hud.append(leftGroup, rightGroup);
@@ -345,6 +346,7 @@ export class RewardedAd extends BaseAd {
   }
 
   private buildVideo(
+    overlay: HTMLElement,
     rewardPill: HTMLButtonElement,
     progressFill: HTMLElement,
     close: HTMLButtonElement,
@@ -380,6 +382,8 @@ export class RewardedAd extends BaseAd {
     };
 
     video.addEventListener('playing', () => {
+      this.playButton?.remove();
+      this.playButton = null;
       if (!this.rewardDecision) {
         this.canDismiss = false;
         close.disabled = true;
@@ -405,7 +409,14 @@ export class RewardedAd extends BaseAd {
       }
     });
 
-    video.addEventListener('pause', () => this.viewabilityStateChanged());
+    video.addEventListener('pause', () => {
+      this.viewabilityStateChanged();
+      // Browsers pause video when the user visits the advertiser or switches
+      // apps. Offer resume and exit so the locked overlay never traps them.
+      if (!video.ended && !this.endCardVisible) this.addPlayButton(overlay, video, close);
+    });
+    // Same for a stalled download; 'playing' locks the exit again.
+    video.addEventListener('waiting', () => this.unlockClose(close));
     video.addEventListener('ended', () => {
       progressFill.style.width = '100%';
       this.viewabilityStateChanged();
@@ -425,7 +436,8 @@ export class RewardedAd extends BaseAd {
     });
     video.addEventListener('error', () => {
       this.emit('error', new NaijaAdsError('creative_failed', 'The rewarded video failed to load or play.'));
-      this.finish({ status: 'rejected', reason: 'video_error', impressionId: this.impressionId, test: this.test });
+      // A reward the server already confirmed survives a later playback failure.
+      this.finish(this.rewardDecision ?? { status: 'rejected', reason: 'video_error', impressionId: this.impressionId, test: this.test });
     });
     this.video = video;
     return { content: video, paintTarget: video };
@@ -438,19 +450,24 @@ export class RewardedAd extends BaseAd {
     }
   }
 
-  private addPlayButton(hostEl: HTMLElement, video: HTMLVideoElement, close: HTMLButtonElement): void {
-    if (!this.resolveShow || hostEl.querySelector('.naija-play')) return;
+  private unlockClose(close: HTMLButtonElement): void {
     this.canDismiss = true;
     close.disabled = false;
     close.removeAttribute('aria-disabled');
+  }
+
+  private addPlayButton(hostEl: HTMLElement, video: HTMLVideoElement, close: HTMLButtonElement): void {
+    if (!this.resolveShow || this.playButton) return;
+    this.unlockClose(close);
     const play = el('button', 'naija-play');
     play.type = 'button';
     play.textContent = 'Play ad';
     play.addEventListener('click', () => {
       video.muted = false;
       video.volume = 1;
-      void video.play().then(() => play.remove()).catch(() => {});
+      void video.play().catch(() => {});
     });
+    this.playButton = play;
     hostEl.appendChild(play);
     play.focus();
   }

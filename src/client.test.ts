@@ -146,4 +146,16 @@ describe('ApiClient.sendEvent retries', () => {
       client.sendEvent({ event_id: 'e', event_type: 'click', impression_id: 'i', placement_id: 'p', session_id: 's', mode: 'test' }),
     ).rejects.toMatchObject({ code: 'network' });
   });
+
+  it('retries a gateway 5xx that has no JSON error envelope', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('<html>Bad gateway</html>', { status: 502 }))
+      .mockResolvedValueOnce(jsonResponse(202, { accepted: true }));
+    const ack = await makeClient(fetchMock as unknown as typeof fetch).sendEvent({
+      event_id: 'evt_gw', event_type: 'impression', impression_id: 'i', placement_id: 'p', session_id: 's', mode: 'test',
+    });
+    expect(ack.accepted).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect((fetchMock.mock.calls[0][1] as RequestInit).signal).toBeInstanceOf(AbortSignal);
+  });
 });

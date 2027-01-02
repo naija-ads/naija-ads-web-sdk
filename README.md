@@ -12,18 +12,18 @@ Build rules: [`AGENTS.md`](./AGENTS.md) · Decisions: [`docs/adr/`](./docs/adr/)
 
 ## Release status
 
-Version **0.3.0** is prepared for the npm/CDN release and backend OpenAPI **0.5.0**. The registry package is not live until the release owner runs the reviewed publish workflow. Publication uses npm trusted publishing from the protected `npm` environment; no long-lived npm token is stored in this repository. For a pilot build today:
+Version **0.5.1** is prepared for the npm/CDN release and backend OpenAPI **0.5.0**. The registry package is not live until the release owner runs the reviewed publish workflow. Publication uses npm trusted publishing from the protected `npm` environment; no long-lived npm token is stored in this repository. For a pilot build today:
 
 ```bash
 npm ci
 npm pack
-# install the generated naija-ads-web-sdk-0.3.0.tgz in the publisher app
+# install the generated naija-ads-web-sdk-0.5.1.tgz in the publisher app
 ```
 
 After publication:
 
 ```bash
-npm install naija-ads-web-sdk@^0.3.0
+npm install naija-ads-web-sdk@^0.5.1
 ```
 
 ## Quickstart
@@ -133,7 +133,8 @@ npm pack --dry-run
 
 | SDK | Backend | Notes |
 | --- | --- | --- |
-| 0.4 / current (`main`) | OpenAPI 0.5.x / ADRs 0022–0027 | 5 formats (incl. native & 60s song ads), `250x250`/`300x300` squares, `AdTheme`, headless `/core`, 60s default refresh + `showCustom()`, MCP DX server with prompts |
+| 0.5.x / current (`main`) | OpenAPI 0.5.x / ADRs 0022–0028 | full-screen video UI positioning, End Cards, docked audio, `ads.mount()`, `<naija-ad>` |
+| 0.4.x | OpenAPI 0.5.x / ADRs 0022–0027 | 5 formats (incl. native & 60s song ads), `250x250`/`300x300` squares, `AdTheme`, headless `/core`, 60s default refresh + `showCustom()`, MCP DX server with prompts |
 | 0.3.x | OpenAPI 0.5.x / ADR 0022 | canonical four-format renderer, layout-safe sizing, high-DPI, viewability |
 | 0.2.x | pre-ADR-0022 | superseded pilot; do not deploy alongside the retired backend SDK |
 
