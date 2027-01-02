@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createAds, defineNaijaAdElement } from './index';
-import { setGeometryChecksForTests, setPaintTimeoutForTests } from './render';
+import { getRenderRootForTests, setGeometryChecksForTests, setPaintTimeoutForTests } from './render';
 import { resetSessionId } from './session';
 
 function jsonResponse(status: number, payload: unknown): Response {
@@ -94,5 +94,59 @@ describe('mount(), preload helpers, and <naija-ad>', () => {
     expect(audAd?.impressionId).toBe('imp_audio');
     expect(document.body.querySelector('[data-naija-ads="audio"][data-dock-position="bottom-right"]')).toBeTruthy();
     audioHandle.destroy();
+  });
+
+  it('unmounting during the request never renders or attests, so a quick re-mount counts once', async () => {
+    const events: string[] = [];
+    let n = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/ads/request')) {
+        n += 1;
+        return jsonResponse(200, { fill: true, test: true, impression_id: `imp_${n}`, expires_in: 600 });
+      }
+      const body = JSON.parse(String(init?.body)) as { event_type: string; impression_id: string };
+      events.push(`${body.event_type}:${body.impression_id}`);
+      return jsonResponse(202, { accepted: true });
+    }));
+    const slot = document.createElement('div');
+    document.body.appendChild(slot);
+    const ads = createAds({ appId: 'app_1', baseUrl: 'http://api.test' });
+    const first = ads.mount(slot, { placementId: 'pl_1', format: 'native' });
+    first.destroy();
+    const second = ads.mount(slot, { placementId: 'pl_1', format: 'native' });
+    expect(await first.ready).toBeNull();
+    expect((await second.ready)?.impressionId).toBe('imp_2');
+    expect(slot.children).toHaveLength(1);
+    expect(events).toEqual(['impression:imp_2']);
+    second.destroy();
+  });
+
+  it('destroyAll() cancels loads still in flight', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse(200, { fill: true, test: true, impression_id: 'imp_1' })));
+    const ads = createAds({ appId: 'app_1', baseUrl: 'http://api.test' });
+    const pending = ads.loadInterstitial('pl_1');
+    ads.destroyAll();
+    await expect(pending).rejects.toMatchObject({ code: 'destroyed' });
+  });
+
+  it('re-mounts into a slot that an earlier no_fill collapsed, using the instance theme', async () => {
+    let fill = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: string | URL | Request) => String(input).endsWith('/v1/ads/request')
+      ? jsonResponse(200, { fill, test: true, impression_id: 'imp_again', banner_size: '320x50' })
+      : jsonResponse(202, { accepted: true })));
+    const slot = document.createElement('div');
+    slot.getBoundingClientRect = () => ({ width: slot.style.display === 'none' ? 0 : 320, height: 50 }) as DOMRect;
+    document.body.appendChild(slot);
+    const ads = createAds({ appId: 'app_1', baseUrl: 'http://api.test', theme: { mode: 'dark' } });
+    await ads.mount(slot, { placementId: 'pl_1', format: 'banner' }).ready;
+    expect(slot.style.display).toBe('none');
+
+    fill = true;
+    const handle = ads.mount(slot, { placementId: 'pl_1', format: 'banner' });
+    expect((await handle.ready)?.impressionId).toBe('imp_again');
+    expect(slot.style.display).toBe('');
+    const css = getRenderRootForTests(slot.firstElementChild as HTMLElement)!.querySelector('style')!.textContent;
+    expect(css).toContain('color-scheme:dark');
+    handle.destroy();
   });
 });

@@ -174,13 +174,30 @@ export abstract class BaseAd {
     });
   }
 
-  /** Swaps in the state of a fresh response (banner refresh). */
-  protected applyResponse(response: AdResponse): void {
+  /**
+   * Swaps in the state of a fresh response (banner refresh). Returns a rollback
+   * for when the new creative never shows, so the creative still on screen
+   * keeps its own impression and click URL.
+   */
+  protected applyResponse(response: AdResponse): () => void {
     if (!response.impressionId) {
       throw new NaijaAdsError('unknown_error', 'Fill response did not include an impression_id.');
     }
     this.finishViewability();
-    this.abandonImpression();
+    this.settleImpressionGate(false);
+    const previous = {
+      impressionId: this.impressionId,
+      size: this.size,
+      creative: this.creative,
+      clickUrl: this.clickUrl,
+      renderToken: this.renderToken,
+      expiresAt: this.expiresAt,
+      impressionAccepted: this.impressionAccepted,
+      impressionPromise: this.impressionPromise,
+      impressionGate: this.impressionGate,
+      resolveImpressionGate: this.resolveImpressionGate,
+      impressionGateSettled: this.impressionGateSettled,
+    };
     this.impressionId = response.impressionId;
     this.size = response.bannerSize ?? null;
     this.creative = response.creative;
@@ -190,6 +207,7 @@ export abstract class BaseAd {
     this.impressionAccepted = false;
     this.impressionPromise = null;
     this.resetImpressionGate();
+    return () => { Object.assign(this, previous); };
   }
 
   protected eventPayload(eventType: string): EventWire {
@@ -261,7 +279,7 @@ export abstract class BaseAd {
     if (this.destroyed || (!this.test && !this.clickUrl)) return;
     this.emit('click', { url: this.clickUrl, test: this.test });
     this.sendClick();
-    if (this.clickUrl) openClickUrl(this.clickUrl);
+    if (!this.test && this.clickUrl) openClickUrl(this.clickUrl);
   }
 
   protected startViewability(
@@ -271,6 +289,8 @@ export abstract class BaseAd {
     audible?: () => boolean | undefined,
   ): void {
     this.finishViewability();
+    // The ad may have been dismissed while its impression was in flight.
+    if (this.destroyed) return;
     this.viewability = new ViewabilityTracker({
       target,
       thresholdMs: creativeKind === 'video' ? 2_000 : 1_000,
@@ -290,9 +310,13 @@ export abstract class BaseAd {
     this.viewability = null;
   }
 
-  /** Unblocks events that raced a dismissal or creative failure before paint. */
+  /**
+   * Unblocks events that raced a dismissal or creative failure before paint.
+   * An impression already in flight settles the gate itself, so a click made
+   * just before dismissal is still reported.
+   */
   protected abandonImpression(): void {
-    this.settleImpressionGate(false);
+    if (!this.impressionPromise) this.settleImpressionGate(false);
   }
 
   private resetImpressionGate(): void {

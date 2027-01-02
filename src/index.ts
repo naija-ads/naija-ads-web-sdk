@@ -190,6 +190,8 @@ class Impl implements NaijaAds {
   private readonly client: ApiClient;
   private readonly defaultTheme?: AdTheme;
   private readonly ads = new Set<BaseAd>();
+  /** Bumped by destroyAll() so loads still in flight cannot render afterwards. */
+  private epoch = 0;
 
   constructor(client: ApiClient, sessionId: string, defaultTheme?: AdTheme) {
     this.client = client;
@@ -203,7 +205,7 @@ class Impl implements NaijaAds {
   }
 
   mount(target: HTMLElement | string | null, options: MountOptions): MountedAd {
-    return mountSlot(this, target, options);
+    return mountSlot(this, target, { ...options, theme: options.theme ?? { mode: 'auto', ...this.defaultTheme } });
   }
 
   async loadBanner(placementId: string, options: BannerOptions = {}): Promise<BannerAd> {
@@ -222,6 +224,7 @@ class Impl implements NaijaAds {
         width,
         width === undefined ? undefined : slotHeightDp(layout, slot, options.maxHeightDp),
         options.deviceType ?? detectDeviceType(),
+        options.signal,
       );
     };
     const response = await requestFor(options.container ?? null);
@@ -239,7 +242,8 @@ class Impl implements NaijaAds {
     const ad = new BannerAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
     adRef = ad;
     this.ads.add(ad);
-    if (options.container) await ad.show(options.container);
+    const { container } = options;
+    if (container) await this.present(ad, () => ad.show(container), options.signal);
     return ad;
   }
 
@@ -296,7 +300,7 @@ class Impl implements NaijaAds {
   }
 
   async loadAudio(placementId: string, options: AudioOptions = {}): Promise<AudioAd> {
-    const response = await this.request(placementId, 'audio');
+    const response = await this.request(placementId, 'audio', undefined, undefined, undefined, options.signal);
     let adRef: AudioAd | undefined;
     const deps: AdDeps = {
       client: this.client,
@@ -310,13 +314,13 @@ class Impl implements NaijaAds {
     adRef = ad;
     this.ads.add(ad);
     if (options.container || (options.ui?.position && options.ui.position !== 'inline')) {
-      await ad.show(options.container);
+      await this.present(ad, () => ad.show(options.container), options.signal);
     }
     return ad;
   }
 
   async loadNative(placementId: string, options: NativeOptions = {}): Promise<NativeAd> {
-    const response = await this.request(placementId, 'native');
+    const response = await this.request(placementId, 'native', undefined, undefined, undefined, options.signal);
     let adRef: NativeAd | undefined;
     const deps: AdDeps = {
       client: this.client,
@@ -329,11 +333,27 @@ class Impl implements NaijaAds {
     const ad = new NativeAd(deps, placementId, { ...options, theme: this.mergeTheme(options.theme) });
     adRef = ad;
     this.ads.add(ad);
-    if (options.container) await ad.show(options.container);
+    const { container } = options;
+    if (container) await this.present(ad, () => ad.show(container), options.signal);
     return ad;
   }
 
+  /** Shows an ad during load; a cancelled or failed show leaves nothing behind. */
+  private async present(ad: BaseAd, show: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+    const cancel = (): void => ad.destroy();
+    signal?.addEventListener('abort', cancel);
+    try {
+      await show();
+    } catch (err) {
+      ad.destroy();
+      throw err;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
+  }
+
   destroyAll(): void {
+    this.epoch += 1;
     for (const ad of [...this.ads]) ad.destroy();
     this.ads.clear();
   }
@@ -344,7 +364,9 @@ class Impl implements NaijaAds {
     slotWidthDp?: number,
     slotHeightDp?: number,
     deviceType?: DeviceType,
+    signal?: AbortSignal,
   ): Promise<AdResponse> {
+    const epoch = this.epoch;
     const response = await this.client.requestAd({
       placementId,
       adType,
@@ -354,6 +376,9 @@ class Impl implements NaijaAds {
       deviceType: deviceType ?? detectDeviceType(),
       orientation: detectOrientation(),
     });
+    if (epoch !== this.epoch || signal?.aborted) {
+      throw new NaijaAdsError('destroyed', 'This load was cancelled before the ad rendered.');
+    }
     if (!response.fill) throw noFillError(placementId, response);
     return response;
   }

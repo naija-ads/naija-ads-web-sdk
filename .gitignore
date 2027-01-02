@@ -4,4 +4,5 @@ mcp/bundled/
 coverage/
 *.log
 .DS_Store
-config.bat
+.env
+.env.*

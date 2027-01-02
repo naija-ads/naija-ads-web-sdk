@@ -241,4 +241,47 @@ describe('RewardedAd', () => {
     const outcome = await pending;
     expect(outcome).toEqual({ status: 'confirmed', rewardToken: 'sheet_tok', impressionId: 'imp_9', test: false });
   });
+
+  async function showLive(): Promise<{ root: ShadowRoot; video: HTMLVideoElement; pending: Promise<RewardOutcome> }> {
+    stubFetch(LIVE_FILL, {
+      accepted: true, duplicate: false,
+      reward: { status: 'confirmed', reward_token: 'reward_tok', impression_id: 'imp_9' },
+    });
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'live' });
+    const pending = (await getInitialized().loadRewarded('pl_rew')).show();
+    await flush();
+    const root = rewardedRoot();
+    const video = root.querySelector('video')!;
+    video.dispatchEvent(new Event('loadeddata'));
+    await flush();
+    video.dispatchEvent(new Event('playing'));
+    return { root, video, pending };
+  }
+
+  it('live: a pause before halfway offers resume and exit instead of trapping the user', async () => {
+    const { root, video, pending } = await showLive();
+    const close = root.querySelector<HTMLButtonElement>('.naija-close')!;
+    expect(close.disabled).toBe(true);
+
+    video.dispatchEvent(new Event('pause'));
+    expect(root.querySelector('.naija-play')).toBeTruthy();
+    expect(close.disabled).toBe(false);
+
+    video.dispatchEvent(new Event('playing'));
+    expect(root.querySelector('.naija-play')).toBeNull();
+    expect(close.disabled).toBe(true);
+
+    video.dispatchEvent(new Event('waiting'));
+    close.click();
+    expect((await pending).status).toBe('dismissed');
+  });
+
+  it('live: keeps a confirmed reward when playback fails afterwards', async () => {
+    const { root, video, pending } = await showLive();
+    Object.defineProperty(video, 'currentTime', { value: 15, configurable: true });
+    video.dispatchEvent(new Event('timeupdate'));
+    await until(() => Boolean(root.querySelector('.naija-claim-btn')));
+    video.dispatchEvent(new Event('error'));
+    expect(await pending).toMatchObject({ status: 'confirmed', rewardToken: 'reward_tok' });
+  });
 });

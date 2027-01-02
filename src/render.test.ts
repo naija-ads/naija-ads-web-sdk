@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   createSurface,
   getRenderRootForTests,
   measureHeightDp,
   measureWidthDp,
+  openClickUrl,
   parseSize,
   setGeometryChecksForTests,
   setPaintTimeoutForTests,
@@ -47,5 +48,30 @@ describe('responsive rendering primitives', () => {
     const pending = waitForPaint(image);
     image.dispatchEvent(new Event('error'));
     await expect(pending).rejects.toMatchObject({ code: 'creative_failed' });
+  });
+
+  it('opens clicks in a new tab without navigating the host page', () => {
+    // Real browsers return null from window.open() whenever noopener is set.
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const before = window.location.href;
+    openClickUrl(`${before}#navigated`);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(window.location.href).toBe(before);
+    open.mockRestore();
+  });
+
+  it('declares layout variants after the base rules they override', () => {
+    const css = createSurface('overlay', 'rewarded').root.querySelector('style')!.textContent!;
+    for (const [base, variant] of [
+      ['.naija-companion-wrap{', '.naija-companion-top{'],
+      ['.naija-companion-wrap{', '.naija-companion-float-right{'],
+      ['.naija-companion-bar{', '.naija-companion-pill{'],
+      ['.naija-companion-bar{', '.naija-companion-card{'],
+      ['.naija-companion-bar{', '.naija-companion-themed{'],
+      ['.naija-endcard-wrap{', '.naija-endcard-bottom-sheet{'],
+      ['.naija-audio{', '.naija-audio-col-reverse{'],
+    ]) {
+      expect(css.indexOf(`\n${variant}`), variant).toBeGreaterThan(css.indexOf(`\n${base}`));
+    }
   });
 });

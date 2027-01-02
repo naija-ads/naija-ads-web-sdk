@@ -43,6 +43,8 @@ export interface AudioOptions {
   /** Native UI layout & viewport-docking configuration. */
   ui?: AudioUILayout;
   testAudioDurationMs?: number;
+  /** Cancels a load that has not finished; it then rejects with code `destroyed` and never renders. */
+  signal?: AbortSignal;
 }
 
 const DEFAULT_TEST_DURATION_MS = 5000;
@@ -351,7 +353,8 @@ export class AudioAd extends BaseAd {
     title.textContent = this.track?.title ?? (this.test ? 'Test Sponsored Track' : 'Sponsored Audio');
     const sub = el('p', 'naija-audio-artist');
     const artist = this.track?.artist ?? 'Naija Ads';
-    sub.textContent = `${artist} · ${this.test ? 'Test ad' : 'Sponsored'}`;
+    // Disclosure first: this line is ellipsized, and a long artist must not hide it.
+    sub.textContent = `${this.test ? 'Test ad' : 'Sponsored'} · ${artist}`;
     meta.append(title, sub);
     return meta;
   }

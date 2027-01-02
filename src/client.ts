@@ -31,6 +31,9 @@ export interface ClientConfig {
 export type FetchFn = typeof fetch;
 export type DelayFn = (ms: number) => Promise<void>;
 
+/** Gives up on a hung connection so load*() always settles. */
+const REQUEST_TIMEOUT_MS = 15_000;
+
 const defaultFetch: FetchFn = (...args) => globalThis.fetch(...args);
 const defaultDelay: DelayFn = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -144,6 +147,7 @@ export class ApiClient {
           credentials: 'omit',
           referrerPolicy: 'no-referrer',
           cache: 'no-store',
+          signal: AbortSignal.timeout?.(REQUEST_TIMEOUT_MS),
           ...(keepalive ? { keepalive: true } : {}),
         });
         if (res.status < 400) return res;
@@ -192,7 +196,8 @@ export class ApiClient {
   }
 
   private errorFromBody(status: number, parsed: { code: string; message?: string; field?: string; reason?: string } | null, retryAfterHeader: string | null = null): NaijaAdsError {
-    const code = (parsed?.code ?? 'unknown_error') as ErrorCode;
+    // A 5xx without our error envelope comes from a gateway, not the API: transient.
+    const code = (parsed?.code ?? (status >= 500 ? 'temporarily_unavailable' : 'unknown_error')) as ErrorCode;
     const serverMessage = parsed?.message ?? `HTTP ${status}`;
     const hint = HINTS[code];
     let retryAfterMs: number | undefined;

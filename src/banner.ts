@@ -24,6 +24,8 @@ export interface BannerOptions {
   autoResize?: boolean;
   /** Design-token theme for the banner frame (ADR 0027 Tier 1). */
   theme?: AdTheme;
+  /** Cancels a load that has not finished; it then rejects with code `destroyed` and never renders. */
+  signal?: AbortSignal;
 }
 
 export interface BannerCreativeSnapshot {
@@ -79,6 +81,8 @@ export class BannerAd extends BaseAd {
   private refreshInFlight: Promise<void> | null = null;
   private slot: HTMLElement | null = null;
   private host: HTMLElement | null = null;
+  /** Previous banner kept on screen while its replacement decodes. */
+  private outgoingHost: HTMLElement | null = null;
   private customRenderer: BannerCustomRenderer | null = null;
   private visible = false;
   private visibleMs = 0;
@@ -127,6 +131,7 @@ export class BannerAd extends BaseAd {
 
     const surface = createSurface('inline', 'banner', this.theme);
     this.host = surface.host;
+    this.outgoingHost = prevHost;
     try {
       const { node, paintTarget } = this.buildNode();
       surface.root.appendChild(node);
@@ -161,7 +166,8 @@ export class BannerAd extends BaseAd {
     } catch (err) {
       this.abandonImpression();
       surface.host.remove();
-      if (prevHost && prevHost.isConnected) {
+      if (prevHost && !this.destroyed) {
+        if (!prevHost.isConnected) slot.appendChild(prevHost);
         prevHost.style.position = prevPosition;
         prevHost.style.inset = prevInset;
         prevHost.style.pointerEvents = prevPointer;
@@ -170,6 +176,8 @@ export class BannerAd extends BaseAd {
         this.host = null;
       }
       throw err;
+    } finally {
+      this.outgoingHost = null;
     }
   }
 
@@ -235,11 +243,16 @@ export class BannerAd extends BaseAd {
       return;
     }
     this.visibleMs = 0;
-    this.applyResponse(response);
-    if (this.slot) {
-      await this.show(this.slot);
-    } else if (this.customRenderer) {
-      await this.showCustom(this.customRenderer);
+    const rollback = this.applyResponse(response);
+    try {
+      if (this.slot) {
+        await this.show(this.slot);
+      } else if (this.customRenderer) {
+        await this.showCustom(this.customRenderer);
+      }
+    } catch (err) {
+      rollback();
+      throw err;
     }
   }
 
@@ -251,6 +264,7 @@ export class BannerAd extends BaseAd {
     this.clearObservers();
     this.host?.remove();
     this.host = null;
+    this.outgoingHost?.remove();
     this.slot = null;
     this.customRenderer = null;
     this.onDestroy?.();

@@ -15,6 +15,8 @@ export interface NativeOptions {
   container?: HTMLElement;
   layout?: NativeLayout;
   theme?: AdTheme;
+  /** Cancels a load that has not finished; it then rejects with code `destroyed` and never renders. */
+  signal?: AbortSignal;
 }
 
 export interface NativeAssetSnapshot extends NativeAssets {

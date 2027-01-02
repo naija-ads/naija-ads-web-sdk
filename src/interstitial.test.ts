@@ -244,4 +244,25 @@ describe('InterstitialAd', () => {
     root.querySelector<HTMLButtonElement>('.naija-endcard-done')!.click();
     await pending;
   });
+
+  it('reports a click made just before dismissal while the impression is in flight', async () => {
+    let ackImpression = (): void => {};
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith('/v1/ads/request')) {
+        return jsonResponse(200, { fill: true, test: true, impression_id: 'imp_fast', expires_in: 600 });
+      }
+      if (String(init?.body).includes('"event_type":"impression"')) await new Promise<void>((resolve) => { ackImpression = resolve; });
+      return jsonResponse(202, { accepted: true, duplicate: false });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    initialize({ appId: 'app_1', baseUrl: 'http://api.test', mode: 'test' });
+    const pending = (await getInitialized().loadInterstitial('pl_int')).show();
+    await until(() => eventBodies(fetchMock as never).some((b) => b.impression_id === 'imp_fast'));
+    const root = overlayRoot('interstitial');
+    root.querySelector<HTMLButtonElement>('.naija-click')!.click();
+    root.querySelector<HTMLButtonElement>('.naija-close')!.click();
+    await pending;
+    ackImpression();
+    await until(() => eventBodies(fetchMock as never).some((b) => b.event_type === 'click' && b.impression_id === 'imp_fast'));
+  });
 });

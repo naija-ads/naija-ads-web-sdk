@@ -33,7 +33,7 @@ export interface MountOptions {
   audioUi?: AudioUILayout;
   /** Optional refresh interval for banners in ms (default 60_000; 0 disables). */
   refreshIntervalMs?: number;
-  /** Defaults to `{ mode: 'auto' }` so the slot matches system light/dark mode automatically. */
+  /** Defaults to the instance theme; light/dark follows the system unless that theme sets `mode`. */
   theme?: AdTheme;
   /** Hide empty slot automatically on `no_fill`. Default true. */
   collapseOnNoFill?: boolean;
@@ -68,15 +68,19 @@ function nextFrame(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 16));
 }
 
+/** Slots hidden on no_fill, with the inline display value to restore on re-mount. */
+const collapsed = new WeakMap<HTMLElement, string>();
+
 export function mountSlot(
   ads: NaijaAds,
   target: HTMLElement | string | null,
   options: MountOptions,
 ): MountedAd {
   let destroyed = false;
+  const cancel = new AbortController();
   let active: MountedInstance | null = null;
   const collapseOnNoFill = options.collapseOnNoFill !== false;
-  const theme: AdTheme = options.theme ?? { mode: 'auto' };
+  const theme = options.theme;
   const isDockedAudio =
     options.format === 'audio' &&
     Boolean(options.audioUi?.position && options.audioUi.position !== 'inline');
@@ -89,6 +93,12 @@ export function mountSlot(
       return null;
     }
 
+    // A slot collapsed by an earlier no_fill has no width; reveal it before measuring.
+    if (container && collapsed.has(container)) {
+      container.style.display = collapsed.get(container)!;
+      collapsed.delete(container);
+    }
+
     // If a newly inserted DOM node hasn't been laid out yet, wait one frame so
     // adaptive/fluid banners measure real width instead of failing with 0px.
     if (options.format === 'banner' && container && container.getBoundingClientRect().width <= 0) {
@@ -96,7 +106,6 @@ export function mountSlot(
       if (destroyed) return null;
     }
 
-    const previousDisplay = container?.style.display ?? '';
     try {
       let ad: MountedInstance;
       if (options.format === 'banner') {
@@ -105,12 +114,14 @@ export function mountSlot(
           layout: options.bannerLayout,
           refreshIntervalMs: options.refreshIntervalMs,
           theme,
+          signal: cancel.signal,
         });
       } else if (options.format === 'native') {
         ad = await ads.loadNative(options.placementId, {
           container: container!,
           layout: options.nativeLayout,
           theme,
+          signal: cancel.signal,
         });
       } else {
         ad = await ads.loadAudio(options.placementId, {
@@ -118,6 +129,7 @@ export function mountSlot(
           playbackMode: options.audioPlaybackMode,
           ui: options.audioUi,
           theme,
+          signal: cancel.signal,
         });
       }
 
@@ -126,9 +138,6 @@ export function mountSlot(
         return null;
       }
       active = ad;
-      if (container && collapseOnNoFill && container.style.display === 'none') {
-        container.style.display = previousDisplay;
-      }
       ad.on('impression', (ev) => options.onImpression?.(ev.impressionId));
       ad.on('click', (ev) => options.onClick?.(ev.url));
       ad.on('error', (err) => options.onError?.(err));
@@ -137,7 +146,10 @@ export function mountSlot(
     } catch (err) {
       if (destroyed) return null;
       if (isNaijaAdsError(err) && err.code === 'no_fill') {
-        if (container && collapseOnNoFill) container.style.display = 'none';
+        if (container && collapseOnNoFill) {
+          collapsed.set(container, container.style.display);
+          container.style.display = 'none';
+        }
         options.onNoFill?.(err.reason ?? 'no_fill');
         return null;
       }
@@ -156,6 +168,7 @@ export function mountSlot(
     },
     destroy(): void {
       destroyed = true;
+      cancel.abort();
       active?.destroy();
       active = null;
     },
