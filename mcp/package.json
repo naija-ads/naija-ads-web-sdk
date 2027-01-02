@@ -1,17 +1,47 @@
 {
   "name": "@naija-ads/mcp",
   "version": "0.3.0",
-  "description": "Model Context Protocol (MCP) server for Naija Ads SDK developer experience: format specs, framework codegen, integration linter, and test-mode request verifier.",
+  "description": "Model Context Protocol (MCP) server for 9ja Ads SDK developer and advertiser experience: format specs, framework codegen, integration linter, creative briefs, and test-mode request verifier.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/naija-ads/naija-ads-web-sdk.git",
+    "directory": "mcp"
+  },
+  "homepage": "https://9jaads.com/docs/mcp-and-community",
+  "bugs": {
+    "url": "https://github.com/naija-ads/naija-ads-web-sdk/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "9jaads",
+    "naija-ads",
+    "ads",
+    "sdk",
+    "nigeria"
+  ],
   "type": "module",
   "bin": {
     "naija-ads-mcp": "./server.mjs"
   },
+  "files": [
+    "server.mjs",
+    "specs.mjs",
+    "README.md",
+    "bundled"
+  ],
   "scripts": {
+    "bundle-docs": "node -e \"const fs=require('fs'),p=require('path');fs.mkdirSync('bundled',{recursive:true});for(const f of ['../docs/SDK_DESIGN.md','../COMMUNITY_SDKS.md','../registry.json'])fs.copyFileSync(f,p.join('bundled',p.basename(f)));\"",
+    "prepack": "npm run bundle-docs",
     "start": "node ./server.mjs",
     "test": "node --test ./server.test.mjs"
   },
   "engines": {
     "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   },
   "license": "Apache-2.0"
 }
