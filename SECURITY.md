@@ -4,8 +4,8 @@
 
 | Version | Supported |
 | --- | --- |
-| 0.3.x | Yes — security fixes |
-| 0.2.x and earlier | No — upgrade before reporting |
+| 0.5.x | Yes — security fixes |
+| 0.4.x and earlier | No — upgrade before reporting |
 
 The SDK has no runtime dependencies. It is a browser package; the Naija Ads backend, auction,
 pricing, rewards and viewability verdicts remain server-owned.

@@ -111,8 +111,8 @@ SDKs MUST map `fill: false` to `NaijaAdsError('no_fill', ..., { reason })`.
 | Format | Method | Rendering Model | Allowed Media Events | Viewability Threshold (server-evaluated) |
 | --- | --- | --- | --- | --- |
 | `banner` | `loadBanner(plc, opts)` | Inline Shadow DOM (`anchored` strips or `inline` rects) or custom canvas (`showCustom`); Google-style visible-only auto-refresh enabled by default (60s; min 30s; `0` disables) | None | ≥5000 bps for ≥1000 ms |
-| `interstitial` | `loadInterstitial(plc, opts)` | Fullscreen modal Shadow DOM (`100dvh`, safe-area, focus trap, scroll lock, immediate close button) | `video_started`, `video_completed` (video only) | ≥5000 bps for ≥1000 ms (image) / ≥2000 ms (video) |
-| `rewarded` | `loadRewarded(plc, opts)` | Fullscreen modal Shadow DOM; closing early yields `{ rewarded: false }`; completion awaits server `reward` confirmation | `video_started`, `video_completed` | ≥5000 bps for ≥2000 ms |
+| `interstitial` | `loadInterstitial(plc, opts)` | Fullscreen modal Shadow DOM (`100dvh`, safe-area, focus trap, scroll lock; images close immediately, videos after a 5s skip countdown) | `video_started`, `video_completed` (video only) | ≥5000 bps for ≥1000 ms (image) / ≥2000 ms (video) |
+| `rewarded` | `loadRewarded(plc, opts)` | Fullscreen modal Shadow DOM; closing early resolves with `status: "dismissed"` and no reward; completion awaits server `reward` confirmation | `video_started`, `video_completed` | ≥5000 bps for ≥2000 ms |
 | `audio` | `loadAudio(plc, opts)` | `card` (companion + player) OR `ambient` (compact now-playing pill + volume/ducking API for games/music apps) | `audio_started`, `audio_q1`, `audio_q2`, `audio_q3`, `audio_completed` | Companion ≥5000 bps for ≥1000 ms + `audible` flag |
 | `native` | `loadNative(plc, opts)` | Themeable structured layout preset (`card` \| `compact` \| `tile`) inside closed Shadow DOM | None | ≥5000 bps for ≥1000 ms |
 
@@ -149,17 +149,19 @@ export interface AdTheme {
 | --- | --- | --- |
 | `invalid_config` | Bad `appId`, `baseUrl`, `mode`, or 0px banner container | Fix integration / wait for layout before calling `loadBanner` |
 | `no_fill` | Valid request, no eligible ad (`err.reason` explains why) | Collapse/hide empty slot gracefully; do not tight-loop retry |
-| `network_error` | Fetch failed or timed out | Exponential backoff (≥5s) or retry on next screen transition |
-| `api_error` | Non-2xx backend response (`err.status`) | Log in debug mode; check placement format & app ID |
+| `network` | Fetch failed or timed out (15s) after retries | Exponential backoff (≥5s) or retry on next screen transition |
+| `temporarily_unavailable`, `retry` | Backend or gateway briefly unavailable, after retries | Retry on the next screen transition |
+| `rate_limited` | Too many requests (`err.retryAfterMs` when sent) | Wait before requesting again |
+| `unknown_placement`, `format_mismatch`, `invalid_field` | Request rejected; backend code passed through | Check app ID, placement ID and format |
 | `creative_failed` | Image/video/audio failed to decode or timed out before paint | Do not assume impression was counted; hide slot |
 | `expired` | `show()` called after `expires_in` elapsed | Call `load*()` again for a fresh fill |
-| `destroyed` | Method called after `destroy()` | Create a new ad instance |
+| `destroyed` | Method called after `destroy()`, or the load was cancelled | Create a new ad instance |
 
 ---
 
 ## 7. Building a Community / Framework SDK
 
-See [`COMMUNITY_SDKS.md`](./COMMUNITY_SDKS.md) and the `conformance/` test suite in this repository for:
+See [`COMMUNITY_SDKS.md`](../COMMUNITY_SDKS.md) and the `conformance/` test suite in this repository for:
 1. How to wrap `naija-ads-web-sdk` for web frameworks (React, Next.js, Vue, Svelte, Phaser, PixiJS).
 2. How to implement a native/engine SDK (Kotlin/Android, Swift/iOS, Flutter, Unity C#, Godot GDScript) against `/v1/ads/request` and `/v1/ads/events`.
 3. How to run the **Naija Ads Conformance Harness** in CI to earn Verified Community SDK status.
