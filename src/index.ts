@@ -82,9 +82,9 @@ export type { RewardOutcome, RewardedAd, RewardedOptions } from './rewarded';
 export type { InlineAdFormat, MountedAd, MountedInstance, MountOptions };
 
 /** Production API host. */
-export const DEFAULT_BASE_URL = 'https://naija-ads-api.pxxlspace.cv';
+export const DEFAULT_BASE_URL = 'https://api.9jaads.com';
 /** Staging API host for integration testing against staging inventory. */
-export const STAGING_BASE_URL = 'https://naija-ads-api-staging.pxxlspace.cv';
+export const STAGING_BASE_URL = 'https://api-staging.9jaads.com';
 
 export interface NaijaAdsConfig {
   /** Public APP_ID from the dashboard. Never a secret. */

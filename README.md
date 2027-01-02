@@ -33,8 +33,8 @@ import { initialize, isNaijaAdsError } from 'naija-ads-web-sdk';
 
 const ads = initialize({
   appId: 'YOUR_APP_ID',
-  // baseUrl is optional — defaults to https://naija-ads-api.pxxlspace.cv
-  // Pass STAGING_BASE_URL (https://naija-ads-api-staging.pxxlspace.cv) for staging.
+  // baseUrl is optional — defaults to https://api.9jaads.com
+  // Pass STAGING_BASE_URL (https://api-staging.9jaads.com) for staging.
   mode: 'test', // safe default; live requires approved inventory
   debug: false, // set true to log request/fill/event lifecycle to console.debug
 });
