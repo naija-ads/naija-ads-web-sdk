@@ -263,7 +263,10 @@ export async function handleRpcRequest(msg, fetchImpl = globalThis.fetch) {
     }
 
     if (name === 'test_ad_request') {
-      const baseUrl = (args.base_url ?? 'https://api-staging.9jaads.com').replace(/\/+$/, '');
+      const rawBase = String(args.base_url ?? 'https://api-staging.9jaads.com');
+      let end = rawBase.length;
+      while (end > 0 && rawBase.charCodeAt(end - 1) === 47) end -= 1;
+      const baseUrl = end === rawBase.length ? rawBase : rawBase.slice(0, end);
       if (!/^https?:\/\//i.test(baseUrl)) {
         return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: 'base_url must be http(s).' }] } };
       }
