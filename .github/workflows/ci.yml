@@ -18,8 +18,12 @@ jobs:
         run: npm run typecheck
       - name: Tests
         run: npm test
-      - name: Build (ESM + IIFE + d.ts)
+      - name: Build (ESM + IIFE + core + element + d.ts)
         run: npm run build
+      - name: Conformance suite
+        run: node conformance/run.mjs
+      - name: MCP server tests
+        run: node --test mcp/server.test.mjs
       - name: Zero runtime dependencies (AGENTS.md §2)
         run: |
           COUNT=$(node -e "const p=require('./package.json'); console.log(Object.keys(p.dependencies ?? {}).length)")
@@ -31,7 +35,19 @@ jobs:
           node -e "
             const pack = require('./pack.json')[0];
             const files = new Set(pack.files.map((f) => f.path));
-            for (const required of ['LICENSE', 'README.md', 'package.json', 'dist/index.js', 'dist/index.d.ts']) {
+            for (const required of [
+              'LICENSE',
+              'README.md',
+              'package.json',
+              'registry.json',
+              'dist/index.js',
+              'dist/index.global.js',
+              'dist/index.d.ts',
+              'dist/core.js',
+              'dist/core.d.ts',
+              'dist/element.js',
+              'dist/element.d.ts',
+            ]) {
               if (!files.has(required)) throw new Error('missing from package: ' + required);
             }
           "

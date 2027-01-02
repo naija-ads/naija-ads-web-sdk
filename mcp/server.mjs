@@ -89,7 +89,7 @@ const TOOLS = [
         app_id: { type: 'string' },
         placement_id: { type: 'string' },
         ad_type: { type: 'string', enum: ['banner', 'interstitial', 'rewarded', 'audio', 'native'] },
-        base_url: { type: 'string', description: 'API base URL. Defaults to https://naija-ads-api-staging.pxxlspace.cv' },
+        base_url: { type: 'string', description: 'API base URL. Defaults to https://api-staging.9jaads.com' },
         slot_width_dp: { type: 'number', description: 'Optional banner slot width in CSS px.' },
       },
       required: ['app_id', 'placement_id', 'ad_type'],
@@ -147,9 +147,17 @@ const RESOURCES = [
     mimeType: 'application/json',
     description: 'Machine-readable rules for banner, interstitial, rewarded, audio, and native formats.',
   },
+  {
+    uri: 'naija-ads://sdk-registry',
+    name: 'SDK Registry (registry.json)',
+    mimeType: 'application/json',
+    description: 'Catalog of Official, Planned, and Community-Verified 9ja Ads SDKs across runtimes.',
+  },
 ];
 
 function readDocFile(relPath) {
+  const bundled = path.join(__dirname, 'bundled', path.basename(relPath));
+  if (fs.existsSync(bundled)) return fs.readFileSync(bundled, 'utf8');
   const full = path.join(REPO_ROOT, relPath);
   if (!fs.existsSync(full)) return `File not found: ${relPath}`;
   return fs.readFileSync(full, 'utf8');
@@ -205,6 +213,9 @@ export async function handleRpcRequest(msg, fetchImpl = globalThis.fetch) {
     if (uri === 'naija-ads://formats') {
       return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: JSON.stringify(FORMAT_SPECS, null, 2) }] } };
     }
+    if (uri === 'naija-ads://sdk-registry') {
+      return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: 'application/json', text: readDocFile('registry.json') }] } };
+    }
     return { jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown resource URI: ${uri}` } };
   }
 
@@ -252,7 +263,10 @@ export async function handleRpcRequest(msg, fetchImpl = globalThis.fetch) {
     }
 
     if (name === 'test_ad_request') {
-      const baseUrl = (args.base_url ?? 'https://naija-ads-api-staging.pxxlspace.cv').replace(/\/+$/, '');
+      const rawBase = String(args.base_url ?? 'https://api-staging.9jaads.com');
+      let end = rawBase.length;
+      while (end > 0 && rawBase.charCodeAt(end - 1) === 47) end -= 1;
+      const baseUrl = end === rawBase.length ? rawBase : rawBase.slice(0, end);
       if (!/^https?:\/\//i.test(baseUrl)) {
         return { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: 'base_url must be http(s).' }] } };
       }

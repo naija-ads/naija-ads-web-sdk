@@ -37,6 +37,16 @@ test('resources/read serves SDK_DESIGN.md and canonical formats JSON', async () 
   assert.equal(parsed.native.floor_cpm_kobo, 60000);
   assert.ok(parsed.audio.genres.includes('afrobeats'));
   assert.equal(parsed.interstitial.skip_after_ms_default, 5000);
+
+  const registry = await handleRpcRequest({
+    jsonrpc: '2.0',
+    id: 41,
+    method: 'resources/read',
+    params: { uri: 'naija-ads://sdk-registry' },
+  });
+  const reg = JSON.parse(registry.result.contents[0].text);
+  assert.equal(reg.api_base_urls.production, 'https://api.9jaads.com');
+  assert.ok(reg.sdks.some((s) => s.package === 'naija-ads-web-sdk'));
 });
 
 test('generate_sdk_integration produces valid v0.4 mount, <naija-ad>, and rewarded code', async () => {

@@ -115,10 +115,7 @@ export function generateIntegrationSnippet({
         : format === 'native'
           ? ` layout="card"`
           : ` layout="${resolvedAudioLayout}"${audioPosition !== 'inline' ? ` position="${audioPosition}"` : ''}`;
-    return `<script type="module">
-  import { defineNaijaAdElement } from 'naija-ads-web-sdk';
-  defineNaijaAdElement();
-</script>
+    return `<script type="module" src="https://cdn.jsdelivr.net/npm/naija-ads-web-sdk@0.5/dist/element.js"></script>
 
 <!-- Zero size-guessing: native positioning, auto light/dark theme, collapses cleanly on no_fill -->
 <naija-ad
@@ -380,7 +377,7 @@ export function buildAdvertiserCreativeBrief({
         brand_name: '2-50 characters',
         headline: '2-70 characters (shown on bottom video bar & End Card)',
         body: '10-180 characters ("About" copy explaining the offer)',
-        cta_label: '2-28 characters (e.g. "Learn more", "Order now", "Install app")',
+        cta_label: '2-28 characters (e.g. "Visit", "Order now", "Install app")',
         destination_url: 'Full http(s) landing page URL opened when viewer clicks the bar or End Card CTA.',
       },
     };

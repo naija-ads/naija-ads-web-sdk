@@ -4,13 +4,30 @@
   "description": "Web SDK for Naija Ads: fluid banners, native & positioned video + End Cards, native/docked audio, dynamic native cards, and drop-in <naija-ad> element.",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Abu1206/naija-ads-web-sdk.git"
+    "url": "git+https://github.com/naija-ads/naija-ads-web-sdk.git"
   },
-  "homepage": "https://github.com/Abu1206/naija-ads-web-sdk#readme",
+  "homepage": "https://github.com/naija-ads/naija-ads-web-sdk#readme",
   "bugs": {
-    "url": "https://github.com/Abu1206/naija-ads-web-sdk/issues"
+    "url": "https://github.com/naija-ads/naija-ads-web-sdk/issues"
   },
+  "keywords": [
+    "ads",
+    "ad-network",
+    "nigeria",
+    "naija",
+    "9jaads",
+    "sdk",
+    "web-components",
+    "banner",
+    "interstitial",
+    "rewarded-video",
+    "native-ads",
+    "audio-ads"
+  ],
   "type": "module",
+  "sideEffects": [
+    "./dist/element.js"
+  ],
   "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -23,12 +40,18 @@
     "./core": {
       "types": "./dist/core.d.ts",
       "import": "./dist/core.js"
-    }
+    },
+    "./element": {
+      "types": "./dist/element.d.ts",
+      "import": "./dist/element.js"
+    },
+    "./registry.json": "./registry.json"
   },
   "files": [
     "dist",
     "docs",
-    "COMMUNITY_SDKS.md"
+    "COMMUNITY_SDKS.md",
+    "registry.json"
   ],
   "scripts": {
     "build": "tsup",
